@@ -144,6 +144,55 @@ export type FundAnalysisFollowUpResponse = {
   answer: string;
   model: string;
   sourceNotes: string[];
+  tools: Array<{
+    name: 'memory' | 'sandbox' | 'web_search';
+    title: string;
+    status: 'used' | 'skipped';
+    summary: string;
+    details?: string[];
+  }>;
+  memory: {
+    summary: string;
+    facts: string[];
+    updatedAt: string;
+  };
+};
+
+export type FundAnalysisFollowUpMessage = {
+  role: 'user' | 'assistant';
+  content: string;
+  model?: string;
+  tools?: FundAnalysisFollowUpResponse['tools'];
+};
+
+export type FundAnalysisFollowUpMemory = FundAnalysisFollowUpResponse['memory'];
+
+export type WorkspaceAgentResponse = {
+  model: string;
+  generatedAt: string;
+  discipline: {
+    framework: 'ai-berkshire-adapted';
+    dataFreshness: string;
+    informationGrade: 'A' | 'B' | 'C';
+    confidence: 'high' | 'medium' | 'low';
+    sourceNotes: string[];
+    uncertainty: string[];
+  };
+  verdict: {
+    decision: '通过' | '观察' | '回避' | '需补充信息';
+    reason: string;
+    actionPath: string[];
+  };
+  sections: Array<{
+    name: 'portfolio_review' | 'quality_screen' | 'buy_checklist' | 'thesis_tracker' | 'news_pulse';
+    title: string;
+    summary: string;
+    findings: Array<{ title: string; detail: string; tone: 'positive' | 'warning' | 'danger' | 'neutral' }>;
+  }>;
+  redFlags: string[];
+  watchPoints: string[];
+  nextReview: string[];
+  disclaimer: string;
 };
 
 export type PortfolioItem = Holding & {

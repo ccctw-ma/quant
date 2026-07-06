@@ -449,6 +449,7 @@ export default function App({ initialData }: { initialData?: AppInitialData }) {
                 <PortfolioPanel
                   summary={summary}
                   watchlist={watchlist}
+                  indices={indices}
                   benchmarkHistory={benchmarkHistory}
                   quotesRefreshing={quotesRefreshing}
                   quotesUpdatedAt={quotesUpdatedAt}

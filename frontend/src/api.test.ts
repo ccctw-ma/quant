@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from './api';
+import { calculatePortfolioSummary } from './portfolio';
 
 function installLocalStorage() {
   const store = new Map<string, string>();
@@ -130,16 +131,74 @@ describe('frontend api client', () => {
 
   it('posts fund analysis follow-up questions with context', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ answer: 'ok', model: 'deepseek-v4-flash' }), { status: 200, headers: { 'content-type': 'application/json' } }),
+      new Response(JSON.stringify({ answer: 'ok', model: 'deepseek-v4-flash', sourceNotes: [], tools: [], memory: { summary: '记住风险偏好', facts: [], updatedAt: '2026-06-26T00:00:00.000Z' } }), { status: 200, headers: { 'content-type': 'application/json' } }),
     );
 
-    await api.askFundAnalysisFollowUp('000001', '后续应该关注什么？', { summary: '基金基本面稳定。', risk: '注意回撤。' });
+    await api.askFundAnalysisFollowUp(
+      '000001',
+      '后续应该关注什么？',
+      { summary: '基金基本面稳定。', risk: '注意回撤。' },
+      [{ role: 'user', content: '我偏稳健' }],
+      { summary: '用户偏稳健', facts: ['关注回撤'], updatedAt: '2026-06-25T00:00:00.000Z' },
+    );
 
     expect(fetchMock).toHaveBeenCalledWith('/api/ai/analyze-fund/follow-up', {
       method: 'POST',
       headers: expect.objectContaining({ 'content-type': 'application/json' }),
-      body: JSON.stringify({ code: '000001', question: '后续应该关注什么？', context: { summary: '基金基本面稳定。', risk: '注意回撤。' } }),
+      body: JSON.stringify({
+        code: '000001',
+        question: '后续应该关注什么？',
+        context: { summary: '基金基本面稳定。', risk: '注意回撤。' },
+        conversation: [{ role: 'user', content: '我偏稳健' }],
+        memory: { summary: '用户偏稳健', facts: ['关注回撤'], updatedAt: '2026-06-25T00:00:00.000Z' },
+        tools: { memory: true, sandbox: true, webSearch: true },
+      }),
     });
+  });
+
+  it('posts workspace analysis with a trimmed portfolio snapshot', async () => {
+    const summary = calculatePortfolioSummary(
+      [{
+        id: 'holding-1',
+        fundCode: '000001',
+        fundName: '华夏成长混合',
+        shares: 100,
+        costAmount: 100,
+        note: '核心持仓',
+        createdAt: '2026-07-06T00:00:00.000Z',
+        updatedAt: '2026-07-06T00:00:00.000Z',
+      }],
+      { '000001': { code: '000001', name: '华夏成长混合', netValue: 1.2, dailyChangePercent: 1.1, quoteDate: '2026-07-06', source: 'test' } },
+      {},
+      new Date('2026-07-06T15:00:00+08:00'),
+    );
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ model: 'local-fallback', sections: [] }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    );
+
+    await api.analyzeWorkspace(
+      summary,
+      [{ fundCode: '110022', fundName: '易方达消费行业股票', createdAt: '2026-07-06T00:00:00.000Z' }],
+      [{ code: '000001.SH', name: '上证指数', value: 3200, change: 10, changePercent: 0.31, quoteTime: '2026-07-06 15:00:00' }],
+    );
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/ai/analyze-workspace', {
+      method: 'POST',
+      headers: expect.objectContaining({ 'content-type': 'application/json' }),
+      body: expect.any(String),
+    });
+    const body = JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string) as { summary: { items: Array<{ fundCode: string; note?: string; quote?: { source: string } }> }; watchlist: unknown[]; indices: unknown[] };
+    expect(body.summary.items).toEqual([
+      expect.objectContaining({
+        fundCode: '000001',
+        fundName: '华夏成长混合',
+        note: '核心持仓',
+        quote: expect.objectContaining({ source: 'test' }),
+      }),
+    ]);
+    expect(body.watchlist).toHaveLength(1);
+    expect(body.indices).toHaveLength(1);
+    expect(JSON.stringify(body)).not.toContain('riskSignals":[{"title":"等待建仓"');
   });
 
   it('streams fund analysis drafts before receiving the final result', async () => {

@@ -1,4 +1,4 @@
-import type { ExportedLocalData, FundAnalysisFollowUpResponse, FundAnalysisResponse, FundHistoryPoint, FundHoldings, FundIntradayPoint, FundQuote, IndexQuote } from './types';
+import type { ExportedLocalData, FundAnalysisFollowUpMemory, FundAnalysisFollowUpMessage, FundAnalysisFollowUpResponse, FundAnalysisResponse, FundHistoryPoint, FundHoldings, FundIntradayPoint, FundQuote, IndexQuote, PortfolioSummary, WatchItem, WorkspaceAgentResponse } from './types';
 
 const SESSION_TOKEN_KEY = 'gg_fund_session_token';
 const CACHE_PREFIX = 'gg_fund_api_cache:';
@@ -208,6 +208,62 @@ export type PortfolioSnapshotResponse = ExportedLocalData & {
   } | null;
 };
 
+function buildWorkspaceAnalysisPayload(summary: PortfolioSummary, watchlist: WatchItem[], indices: IndexQuote[]) {
+  return {
+    summary: {
+      totalCost: summary.totalCost,
+      totalMarketValue: summary.totalMarketValue,
+      totalProfit: summary.totalProfit,
+      totalReturnRate: summary.totalReturnRate,
+      estimatedDailyProfit: summary.estimatedDailyProfit,
+      dailyProfitAvailable: summary.dailyProfitAvailable,
+      dailyProfitDate: summary.dailyProfitDate,
+      dailyProfitIsCurrent: summary.dailyProfitIsCurrent,
+      liveQuoteRatio: summary.liveQuoteRatio,
+      riskSignals: summary.riskSignals,
+      reportSignals: summary.reportSignals,
+      actionSignals: summary.actionSignals,
+      items: summary.items.map((item) => ({
+        fundCode: item.fundCode,
+        fundName: item.fundName,
+        marketValue: item.marketValue,
+        costAmount: item.costAmount,
+        profit: item.profit,
+        returnRate: item.returnRate,
+        weight: item.weight,
+        estimatedDailyProfit: item.estimatedDailyProfit,
+        dailyProfitAvailable: item.dailyProfitAvailable,
+        dailyProfitDate: item.dailyProfitDate,
+        holdingDays: item.holdingDays,
+        quoteStatus: item.quoteStatus,
+        targetWeight: item.targetWeight,
+        alertPercent: item.alertPercent,
+        note: item.note,
+        quote: item.quote ? {
+          code: item.quote.code,
+          name: item.quote.name,
+          assetType: item.quote.assetType,
+          market: item.quote.market,
+          netValue: item.quote.netValue,
+          dailyChangePercent: item.quote.dailyChangePercent,
+          quoteDate: item.quote.quoteDate,
+          quoteType: item.quote.quoteType,
+          source: item.quote.source,
+        } : undefined,
+      })),
+    },
+    watchlist: watchlist.map((item) => ({ fundCode: item.fundCode, fundName: item.fundName, createdAt: item.createdAt })),
+    indices: indices.slice(0, 12).map((item) => ({
+      code: item.code,
+      name: item.name,
+      value: item.value,
+      change: item.change,
+      changePercent: item.changePercent,
+      quoteTime: item.quoteTime,
+    })),
+  };
+}
+
 export const api = {
   saveSessionToken: (token: string) => {
     memorySessionToken = token;
@@ -236,8 +292,10 @@ export const api = {
   getTrendingFunds: () => getCachedJson<FundQuote[]>('/api/funds/trending', 'funds-trending', cacheTtl.trending),
   analyzeFund: (code: string) => postJson<FundAnalysisResponse>('/api/ai/analyze-fund', { code }),
   analyzeFundStream: (code: string, handlers?: { onStatus?: (message: string) => void; onDelta?: (delta: string) => void }) => postStreamedAnalyzeFund(code, handlers),
-  askFundAnalysisFollowUp: (code: string, question: string, context?: Partial<FundAnalysisResponse['report']>) =>
-    postJson<FundAnalysisFollowUpResponse>('/api/ai/analyze-fund/follow-up', { code, question, context }),
+  askFundAnalysisFollowUp: (code: string, question: string, context?: Partial<FundAnalysisResponse['report']>, conversation?: FundAnalysisFollowUpMessage[], memory?: FundAnalysisFollowUpMemory) =>
+    postJson<FundAnalysisFollowUpResponse>('/api/ai/analyze-fund/follow-up', { code, question, context, conversation, memory, tools: { memory: true, sandbox: true, webSearch: true } }),
+  analyzeWorkspace: (summary: PortfolioSummary, watchlist: WatchItem[], indices: IndexQuote[]) =>
+    postJson<WorkspaceAgentResponse>('/api/ai/analyze-workspace', buildWorkspaceAnalysisPayload(summary, watchlist, indices)),
   recognizeHoldingsFromImage: (imageDataUrl: string, imageText?: string) =>
     postJson<RecognizeHoldingsResponse>('/api/ai/recognize-holdings', { imageDataUrl, imageText }),
   syncPortfolio: (holdings: unknown[], watchlist: unknown[]) =>

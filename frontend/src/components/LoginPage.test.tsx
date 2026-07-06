@@ -200,4 +200,41 @@ describe('LoginPage', () => {
     expect(view.textContent).toContain('验证码验证失败');
     expect(mockApi.saveSessionToken).not.toHaveBeenCalled();
   });
+
+  it('preserves the hash fragment when next query parsing drops it', async () => {
+    const assign = vi.fn();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...window.location,
+        search: '?next=/app',
+        hash: '#portfolio',
+        assign,
+      },
+    });
+    mockApi.verifyAuthChallenge.mockResolvedValueOnce({
+      user: { id: 'user-1', provider: 'email', identifier: 'me@example.com', displayName: 'me@example.com' },
+      session: { token: 'session_hash', expiresAt: '2026-06-30T00:00:00.000Z' },
+    });
+    const view = await renderLoginPage();
+    const emailInput = view.querySelector<HTMLInputElement>('input[aria-label="邮箱地址"]');
+    const codeInput = view.querySelector<HTMLInputElement>('input[aria-label="邮箱验证码"]');
+    const form = view.querySelector('form');
+
+    setInputValue(emailInput!, 'me@example.com');
+    await act(async () => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    await flush();
+    setInputValue(codeInput!, '123456');
+    await act(async () => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(mockApi.saveSessionToken).toHaveBeenCalledWith('session_hash');
+    expect(assign).toHaveBeenCalledWith('/app#portfolio');
+  });
 });

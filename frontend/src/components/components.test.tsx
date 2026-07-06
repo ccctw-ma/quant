@@ -14,6 +14,11 @@ import { IntradayTrendChart } from './IntradayTrendChart';
 import { MarketOverview } from './MarketOverview';
 import { PortfolioPanel } from './PortfolioPanel';
 import { SettingsPanel, buildFundCodeSearchQueries, buildRecognizedImport, findFundCodeAlias, pickBestFundCodeMatch } from './SettingsPanel';
+import { WorkspaceAgentPanel } from './WorkspaceAgentPanel';
+
+vi.mock('echarts-for-react', () => ({
+  default: () => <div data-testid="mock-echarts" />,
+}));
 
 const mockApi = vi.hoisted(() => ({
   getCachedIndexHistory: vi.fn(),
@@ -106,6 +111,45 @@ const mockApi = vi.hoisted(() => ({
     analysis: 'AI 判断：成长风格改善。',
     });
   }),
+  askFundAnalysisFollowUp: vi.fn(async () => ({
+    answer: '结合你的稳健偏好，先观察最大回撤和风格延续性，不急于一次性加仓。',
+    model: 'deepseek-v4-flash',
+    sourceNotes: ['结合当前基金行情、历史走势和初始分析上下文。'],
+    tools: [
+      { name: 'memory' as const, title: '对话记忆', status: 'used' as const, summary: '读取 1 条对话并更新基金讨论摘要。', details: ['关注基金：华夏成长混合(000001)', '最新问题：现在适合加仓吗？'] },
+      { name: 'sandbox' as const, title: '指标沙盒', status: 'used' as const, summary: '重新计算近 4 个净值点：近 5 期约 3.05%，最大回撤 -2.00%。' },
+      { name: 'web_search' as const, title: 'Web Search', status: 'skipped' as const, summary: '未检索到可用网页材料，回退到行情与历史净值。' },
+    ],
+    memory: { summary: '最近提问：现在适合加仓吗？', facts: ['关注基金：华夏成长混合(000001)', '最新问题：现在适合加仓吗？'], updatedAt: '2026-06-26T00:00:00.000Z' },
+  })),
+  analyzeWorkspace: vi.fn(async () => ({
+    model: 'deepseek-v4-flash',
+    generatedAt: '2026-07-06T10:00:00.000Z',
+    discipline: {
+      framework: 'ai-berkshire-adapted' as const,
+      dataFreshness: '收益口径截至 2026-05-29',
+      informationGrade: 'A' as const,
+      confidence: 'medium' as const,
+      sourceNotes: ['使用当前组合、持仓行情、自选基金和主要指数快照。'],
+      uncertainty: ['基金持仓披露存在滞后。'],
+    },
+    verdict: {
+      decision: '观察' as const,
+      reason: '组合需要观察，先处理集中度和论文红线。',
+      actionPath: ['补齐净值', '复盘核心基金', '分批执行'],
+    },
+    sections: [
+      { name: 'portfolio_review' as const, title: '组合体检', summary: '检查集中度和机会成本。', findings: [{ title: '第一大持仓', detail: '华夏成长混合权重需要观察。', tone: 'warning' as const }] },
+      { name: 'quality_screen' as const, title: '去劣排雷', summary: '检查硬红线。', findings: [{ title: '资料完整度', detail: '实时覆盖充足。', tone: 'positive' as const }] },
+      { name: 'buy_checklist' as const, title: '买入检查', summary: '检查分批纪律。', findings: [{ title: '分批动作', detail: '不要一次性加仓。', tone: 'neutral' as const }] },
+      { name: 'thesis_tracker' as const, title: '持有论文追踪', summary: '检查持有理由。', findings: [{ title: '持有论文', detail: '写清买入假设。', tone: 'warning' as const }] },
+      { name: 'news_pulse' as const, title: '异动脉搏', summary: '检查今日异动。', findings: [{ title: '市场背景', detail: '上证指数震荡。', tone: 'neutral' as const }] },
+    ],
+    redFlags: ['单只集中度偏高'],
+    watchPoints: ['最大回撤'],
+    nextReview: ['每周复盘一次'],
+    disclaimer: '不构成投资建议',
+  })),
 }));
 
 vi.mock('../api', () => ({ api: mockApi }));
@@ -200,12 +244,28 @@ describe('dashboard components', () => {
     await act(async () => { await Promise.resolve(); });
     expect(mockApi.analyzeFundStream).toHaveBeenCalledWith('000001', expect.any(Object));
     expect(document.body.textContent).toContain('Deepseek Agent');
+    expect(document.body.textContent).toContain('Agent Context');
+    expect(document.body.textContent).toContain('Sandbox');
+    expect(document.body.textContent).toContain('Web Search');
     expect(document.body.textContent).toContain('核心判断');
     expect(document.body.textContent).toContain('驱动');
     expect(document.body.textContent).toContain('上涨原因来自持仓方向');
     expect(document.body.textContent).toContain('东方财富基金概况');
     expect(document.body.querySelector('.fund-ai-panel')?.className).toContain('is-drawer');
     expect(document.body.querySelector('.fund-ai-resize-handle')).toBeNull();
+    const followUpButton = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('现在适合加仓吗？'));
+    act(() => followUpButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await act(async () => { await Promise.resolve(); });
+    expect(mockApi.askFundAnalysisFollowUp).toHaveBeenCalledWith(
+      '000001',
+      '现在适合加仓吗？',
+      expect.objectContaining({ summary: 'AI 判断：成长风格改善。' }),
+      [{ role: 'user', content: '现在适合加仓吗？' }],
+      undefined,
+    );
+    expect(document.body.textContent).toContain('结合你的稳健偏好');
+    expect(document.body.textContent).toContain('工具记录 · 2/3');
+    expect(document.body.textContent).toContain('记忆');
     const holdingButton = search.container.querySelector<HTMLButtonElement>('[data-testid="fund-holdings"] button');
     expect(holdingButton).not.toBeNull();
     act(() => holdingButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
@@ -559,6 +619,99 @@ describe('dashboard components', () => {
     expect(document.body.querySelector('.fund-ai-resize-handle')).toBeNull();
   });
 
+  it('renders workspace agent panel loading, error, and conservative verdict branches', async () => {
+    const closeEvents: string[] = [];
+    const loading = render(<WorkspaceAgentPanel loading error="全局分析失败" onClose={() => closeEvents.push('closed')} />);
+    roots.push(loading.root);
+
+    expect(document.body.textContent).toContain('全局投研分析');
+    expect(document.body.textContent).toContain('正在结合组合');
+    expect(document.body.textContent).toContain('全局分析失败');
+    act(() => document.body.querySelector<HTMLButtonElement>('button[aria-label="关闭全局 Agent 分析抽屉"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(closeEvents).toEqual(['closed']);
+
+    const analysis = {
+      model: 'local-fallback',
+      generatedAt: '2026-07-06T00:00:00.000Z',
+      discipline: {
+        framework: 'ai-berkshire-adapted' as const,
+        dataFreshness: '收益口径截至 2026-07-06',
+        informationGrade: 'C' as const,
+        confidence: 'low' as const,
+        sourceNotes: ['组合快照'],
+        uncertainty: ['资料不足'],
+      },
+      verdict: {
+        decision: '回避' as const,
+        reason: '红线较多。',
+        actionPath: ['先补资料'],
+      },
+      sections: [
+        { name: 'quality_screen' as const, title: '去劣排雷', summary: '排雷', findings: [{ title: '净值缺失', detail: '需要补齐。', tone: 'danger' as const }] },
+      ],
+      redFlags: [],
+      watchPoints: ['最大回撤'],
+      nextReview: ['下周复盘'],
+      disclaimer: '不构成投资建议',
+    };
+    const panel = render(<WorkspaceAgentPanel analysis={analysis} onClose={() => closeEvents.push('closed-panel')} />);
+    roots.push(panel.root);
+
+    expect(document.body.textContent).toContain('低置信');
+    expect(document.body.textContent).toContain('回避');
+    expect(document.body.textContent).toContain('当前未触发明显硬红线');
+    expect(document.body.querySelector('.workspace-verdict')?.className).toContain('is-danger');
+    const closeButtons = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button[aria-label="关闭全局 Agent 分析"]'));
+    act(() => closeButtons.at(-1)?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(closeEvents).toContain('closed-panel');
+  });
+
+  it('covers workspace agent positive and supplement-info presentation states', () => {
+    const base = {
+      model: 'deepseek-v4-flash',
+      generatedAt: '2026-07-06T00:00:00.000Z',
+      discipline: {
+        framework: 'ai-berkshire-adapted' as const,
+        dataFreshness: '当前交易日',
+        informationGrade: 'A' as const,
+        confidence: 'high' as const,
+        sourceNotes: ['组合快照'],
+        uncertainty: [],
+      },
+      verdict: {
+        decision: '通过' as const,
+        reason: '组合状态可复盘。',
+        actionPath: ['继续观察'],
+      },
+      sections: [
+        { name: 'portfolio_review' as const, title: '组合体检', summary: '健康', findings: [{ title: '分散度', detail: '正常。', tone: 'positive' as const }] },
+      ],
+      redFlags: ['无'],
+      watchPoints: ['指数风格'],
+      nextReview: ['每周复盘'],
+      disclaimer: '不构成投资建议',
+    };
+    const positive = render(<WorkspaceAgentPanel analysis={base} onClose={() => undefined} />);
+    roots.push(positive.root);
+    expect(document.body.textContent).toContain('高置信');
+    expect(document.body.querySelector('.workspace-verdict')?.className).toContain('is-positive');
+
+    const warning = render(
+      <WorkspaceAgentPanel
+        analysis={{
+          ...base,
+          discipline: { ...base.discipline, confidence: 'medium' as const },
+          verdict: { ...base.verdict, decision: '需补充信息' as const },
+        }}
+        onClose={() => undefined}
+      />,
+    );
+    roots.push(warning.root);
+    expect(document.body.textContent).toContain('中置信');
+    const verdicts = Array.from(document.body.querySelectorAll('.workspace-verdict'));
+    expect(verdicts.at(-1)?.className).toContain('is-warning');
+  });
+
   it('renders portfolio and settings empty states', () => {
     const portfolio = render(
       <PortfolioPanel
@@ -624,6 +777,7 @@ describe('dashboard components', () => {
       <PortfolioPanel
         summary={populatedSummary}
         watchlist={[{ fundCode: '110022', fundName: '易方达消费行业股票', createdAt: '2026-05-29T00:00:00.000Z' }]}
+        indices={[{ code: '000001.SH', name: '上证指数', value: 3200, change: -5, changePercent: -0.16, quoteTime: '2026-05-29 15:00:00' }]}
         quotesUpdatedAt="2026-05-29T10:30:00.000Z"
         onRefreshQuotes={() => { refreshCount += 1; }}
         onRemoveHolding={() => undefined}
@@ -637,9 +791,32 @@ describe('dashboard components', () => {
     expect(portfolio.container.textContent).toContain('华夏成长混合');
     expect(portfolio.container.textContent).toContain('支付宝账本');
     expect(portfolio.container.textContent).toContain('易方达消费行业股票');
+    expect(portfolio.container.textContent).toContain('全局 Agent 分析');
+    expect(portfolio.container.textContent).toContain('一次性分析持仓、自选、行情和风险纪律');
     expect(portfolio.container.textContent).not.toContain('Yangjibao Layer');
     expect(portfolio.container.textContent).not.toContain('对标养基宝的账本');
-    expect(portfolio.container.querySelector('h2')?.parentElement?.parentElement?.querySelector('.inline-flex')).toBeNull();
+    expect(portfolio.container.querySelector('.yb-agent-entry')?.textContent).toContain('全局 Agent 分析');
+
+    const globalAgentButton = Array.from(portfolio.container.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent?.includes('生成全局报告'));
+    await act(async () => {
+      globalAgentButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockApi.analyzeWorkspace).toHaveBeenCalledWith(
+      populatedSummary,
+      [{ fundCode: '110022', fundName: '易方达消费行业股票', createdAt: '2026-05-29T00:00:00.000Z' }],
+      [{ code: '000001.SH', name: '上证指数', value: 3200, change: -5, changePercent: -0.16, quoteTime: '2026-05-29 15:00:00' }],
+    );
+    expect(document.body.textContent).toContain('全局投研分析');
+    expect(document.body.textContent).toContain('综合判定');
+    expect(document.body.textContent).toContain('组合体检');
+    expect(document.body.textContent).toContain('去劣排雷');
+    expect(document.body.textContent).toContain('买入检查');
+    expect(document.body.textContent).toContain('持有论文追踪');
+    expect(document.body.textContent).toContain('异动脉搏');
+    act(() => document.body.querySelector<HTMLButtonElement>('button[aria-label="关闭全局 Agent 分析"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(document.body.textContent).not.toContain('全局投研分析');
 
     const holdingsButton = Array.from(portfolio.container.querySelectorAll<HTMLButtonElement>('.yb-metric-card')).find((button) => button.textContent?.includes('持仓'));
     expect(holdingsButton).not.toBeNull();

@@ -9,7 +9,8 @@ const DEFAULT_LOGIN_REDIRECT = '/app#portfolio';
 function readLoginRedirect() {
   if (typeof window === 'undefined') return DEFAULT_LOGIN_REDIRECT;
   const next = new URLSearchParams(window.location.search).get('next')?.trim();
-  return next?.startsWith('/') ? next : DEFAULT_LOGIN_REDIRECT;
+  if (!next?.startsWith('/')) return DEFAULT_LOGIN_REDIRECT;
+  return next.includes('#') || !window.location.hash ? next : `${next}${window.location.hash}`;
 }
 
 export function LoginPage() {

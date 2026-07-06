@@ -1,10 +1,11 @@
 'use client';
 
-import { BellRing, Bot, Check, ChevronDown, ClipboardList, Info, LineChart, LoaderCircle, Pencil, PieChart, Plus, Radar, RefreshCw, Repeat2, Trash2, X } from 'lucide-react';
+import { BellRing, Bot, BrainCircuit, Check, ChevronDown, ClipboardList, Info, LineChart, LoaderCircle, Pencil, PieChart, Plus, Radar, RefreshCw, Repeat2, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
-import type { FundAnalysisResponse, FundHistoryPoint, FundHoldings, FundIntradayPoint, FundQuote, PortfolioItem, PortfolioSignal, PortfolioSummary, WatchItem } from '../types';
+import type { FundAnalysisFollowUpMemory, FundAnalysisFollowUpMessage, FundAnalysisResponse, FundHistoryPoint, FundHoldings, FundIntradayPoint, FundQuote, IndexQuote, PortfolioItem, PortfolioSignal, PortfolioSummary, WatchItem, WorkspaceAgentResponse } from '../types';
 import { FundAnalysisPanel } from './FundAnalysisPanel';
+import { WorkspaceAgentPanel } from './WorkspaceAgentPanel';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardHeader, CardTitle } from './ui/card';
@@ -168,6 +169,7 @@ function assetTypeLabel(quote: FundQuote) {
 export function PortfolioPanel({
   summary,
   watchlist,
+  indices = [],
   benchmarkHistory = [],
   quotesRefreshing = false,
   quotesUpdatedAt,
@@ -179,6 +181,7 @@ export function PortfolioPanel({
 }: {
   summary: PortfolioSummary;
   watchlist: WatchItem[];
+  indices?: IndexQuote[];
   benchmarkHistory?: FundHistoryPoint[];
   quotesRefreshing?: boolean;
   quotesUpdatedAt?: string;
@@ -213,7 +216,12 @@ export function PortfolioPanel({
   const [analysisMap, setAnalysisMap] = useState<Record<string, FundAnalysisResponse>>({});
   const [analysisStatusMap, setAnalysisStatusMap] = useState<Record<string, string>>({});
   const [analysisDraftMap, setAnalysisDraftMap] = useState<Record<string, string>>({});
-  const [followUpMessagesMap, setFollowUpMessagesMap] = useState<Record<string, Array<{ role: 'user' | 'assistant'; content: string; model?: string }>>>({});
+  const [workspaceAgentOpen, setWorkspaceAgentOpen] = useState(false);
+  const [workspaceAgentLoading, setWorkspaceAgentLoading] = useState(false);
+  const [workspaceAgentError, setWorkspaceAgentError] = useState('');
+  const [workspaceAgentAnalysis, setWorkspaceAgentAnalysis] = useState<WorkspaceAgentResponse>();
+  const [followUpMessagesMap, setFollowUpMessagesMap] = useState<Record<string, FundAnalysisFollowUpMessage[]>>({});
+  const [followUpMemoryMap, setFollowUpMemoryMap] = useState<Record<string, FundAnalysisFollowUpMemory>>({});
   const [followUpLoadingCode, setFollowUpLoadingCode] = useState<string>();
   const [followUpErrorMap, setFollowUpErrorMap] = useState<Record<string, string>>({});
   const [manualQuery, setManualQuery] = useState('');
@@ -336,6 +344,20 @@ export function PortfolioPanel({
     }
   }
 
+  async function openWorkspaceAgent() {
+    setWorkspaceAgentOpen(true);
+    setWorkspaceAgentError('');
+    setWorkspaceAgentLoading(true);
+    try {
+      const response = await api.analyzeWorkspace(summary, watchlist, indices);
+      setWorkspaceAgentAnalysis(response);
+    } catch (caught) {
+      setWorkspaceAgentError(caught instanceof Error ? caught.message : '全局 Agent 分析暂不可用');
+    } finally {
+      setWorkspaceAgentLoading(false);
+    }
+  }
+
   async function askHoldingFollowUp(code: string, question: string) {
     const analysis = analysisMap[code];
     if (!analysis || followUpLoadingCode) return;
@@ -346,16 +368,18 @@ export function PortfolioPanel({
     }));
     setFollowUpLoadingCode(code);
     try {
+      const conversation = [...(followUpMessagesMap[code] ?? []), { role: 'user' as const, content: question }];
       const response = await api.askFundAnalysisFollowUp(code, question, {
         summary: analysis.report.summary,
         trend: analysis.report.trend,
         marketDrivers: analysis.report.marketDrivers,
         outlook: analysis.report.outlook,
         risk: analysis.report.risk,
-      });
+      }, conversation, followUpMemoryMap[code]);
+      setFollowUpMemoryMap((current) => ({ ...current, [code]: response.memory }));
       setFollowUpMessagesMap((current) => ({
         ...current,
-        [code]: [...(current[code] ?? []), { role: 'assistant', content: response.answer, model: response.model }],
+        [code]: [...(current[code] ?? []), { role: 'assistant', content: response.answer, model: response.model, tools: response.tools }],
       }));
     } catch (caught) {
       setFollowUpErrorMap((current) => ({ ...current, [code]: caught instanceof Error ? caught.message : '追问暂不可用' }));
@@ -584,7 +608,22 @@ export function PortfolioPanel({
         <div>
           <CardTitle>我的持仓分析</CardTitle>
         </div>
+        <Button variant="secondary" size="sm" className="yb-agent-entry" onClick={() => void openWorkspaceAgent()}>
+          {workspaceAgentLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <BrainCircuit className="h-4 w-4" />}
+          全局 Agent 分析
+        </Button>
       </CardHeader>
+      <section className="workspace-agent-entry-card" aria-label="全局 Agent 分析入口">
+        <div>
+          <span><Bot className="h-4 w-4" /> AI Berkshire adapted</span>
+          <strong>一次性分析持仓、自选、行情和风险纪律</strong>
+          <p>组合体检、去劣排雷、买入检查、持有论文追踪和异动脉搏会合并成一份全局报告。</p>
+        </div>
+        <Button variant="default" onClick={() => void openWorkspaceAgent()} disabled={workspaceAgentLoading}>
+          {workspaceAgentLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Radar className="h-4 w-4" />}
+          {workspaceAgentLoading ? '分析中' : '生成全局报告'}
+        </Button>
+      </section>
       <div className="yb-hero-grid">
         <button
           type="button"
@@ -1060,8 +1099,17 @@ export function PortfolioPanel({
           followUpMessages={analysisTarget ? followUpMessagesMap[analysisTarget.code] : undefined}
           followUpLoading={analysisTarget ? followUpLoadingCode === analysisTarget.code : false}
           followUpError={analysisTarget ? followUpErrorMap[analysisTarget.code] : undefined}
+          followUpMemory={analysisTarget ? followUpMemoryMap[analysisTarget.code] : undefined}
           onAskFollowUp={(question) => askHoldingFollowUp(analysisTarget.code, question)}
           onClose={() => setAnalysisTarget(undefined)}
+        />
+      )}
+      {workspaceAgentOpen && (
+        <WorkspaceAgentPanel
+          analysis={workspaceAgentAnalysis}
+          loading={workspaceAgentLoading}
+          error={workspaceAgentError}
+          onClose={() => setWorkspaceAgentOpen(false)}
         />
       )}
     </Card>

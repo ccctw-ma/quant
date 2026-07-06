@@ -32,6 +32,7 @@ vi.mock('../features/ai/service', async (importOriginal) => {
     ...actual,
     buildAnalyzeFundResponse: vi.fn(),
     buildAnalyzeFundFollowUpResponse: vi.fn(),
+    buildAnalyzeWorkspaceResponse: vi.fn(),
     streamAnalyzeFundResponse: vi.fn(),
   };
 });
@@ -44,12 +45,13 @@ vi.mock('../features/ai/recognizeHoldings', async (importOriginal) => {
   };
 });
 
-import { buildAnalyzeFundFollowUpResponse, buildAnalyzeFundResponse, streamAnalyzeFundResponse } from '../features/ai/service';
+import { buildAnalyzeFundFollowUpResponse, buildAnalyzeFundResponse, buildAnalyzeWorkspaceResponse, streamAnalyzeFundResponse } from '../features/ai/service';
 import { recognizeHoldingsFromImage } from '../features/ai/recognizeHoldings';
 import { GET as getAuth, POST as postAuth } from '../app/api/auth/[action]/route';
 import { POST as analyzeFund } from '../app/api/ai/analyze-fund/route';
 import { POST as analyzeFundFollowUp } from '../app/api/ai/analyze-fund/follow-up/route';
 import { POST as analyzeFundStream } from '../app/api/ai/analyze-fund/stream/route';
+import { POST as analyzeWorkspace } from '../app/api/ai/analyze-workspace/route';
 import { POST as recognizeHoldings } from '../app/api/ai/recognize-holdings/route';
 import { GET as getFund } from '../app/api/funds/[code]/route';
 import { GET as getFundHistory } from '../app/api/funds/[code]/history/route';
@@ -198,6 +200,7 @@ class FakeD1 {
 
 const buildAnalyzeFundResponseMock = vi.mocked(buildAnalyzeFundResponse);
 const buildAnalyzeFundFollowUpResponseMock = vi.mocked(buildAnalyzeFundFollowUpResponse);
+const buildAnalyzeWorkspaceResponseMock = vi.mocked(buildAnalyzeWorkspaceResponse);
 const streamAnalyzeFundResponseMock = vi.mocked(streamAnalyzeFundResponse);
 const recognizeHoldingsFromImageMock = vi.mocked(recognizeHoldingsFromImage);
 
@@ -225,6 +228,7 @@ describe('app api routes', () => {
     resetMarketServiceMocks();
     buildAnalyzeFundResponseMock.mockReset();
     buildAnalyzeFundFollowUpResponseMock.mockReset();
+    buildAnalyzeWorkspaceResponseMock.mockReset();
     streamAnalyzeFundResponseMock.mockReset();
     recognizeHoldingsFromImageMock.mockReset();
     getCloudflareContextMock.mockReset().mockRejectedValue(new Error('Cloudflare context not available'));
@@ -1019,6 +1023,8 @@ describe('app api routes', () => {
       answer: '这只基金短期要重点看回撤和风格延续性，不构成投资建议。',
       model: 'deepseek-v4-flash',
       sourceNotes: ['基于当前基金行情、历史走势和初始智能分析上下文。'],
+      tools: [{ name: 'memory', title: '对话记忆', status: 'used', summary: '读取历史对话。' }],
+      memory: { summary: '用户关注回撤风险。', facts: ['关注基金：华夏成长混合(000001)'], updatedAt: '2026-06-26T00:00:00.000Z' },
     });
 
     const response = await analyzeFundFollowUp(new Request('https://example.com/api/ai/analyze-fund/follow-up', {
@@ -1033,6 +1039,9 @@ describe('app api routes', () => {
           outlook: '未来关注指数风格和回撤变化。',
           risk: '注意回撤控制。',
         },
+        conversation: [{ role: 'user', content: '我已经持有这只基金' }],
+        memory: { summary: '用户已经持有。', facts: ['关注风险'], updatedAt: '2026-06-25T00:00:00.000Z' },
+        tools: { memory: true, sandbox: true, webSearch: true },
       }),
     }));
 
@@ -1047,6 +1056,9 @@ describe('app api routes', () => {
           outlook: '未来关注指数风格和回撤变化。',
           risk: '注意回撤控制。',
         },
+        conversation: [{ role: 'user', content: '我已经持有这只基金' }],
+        memory: { summary: '用户已经持有。', facts: ['关注风险'], updatedAt: '2026-06-25T00:00:00.000Z' },
+        tools: { memory: true, sandbox: true, webSearch: true },
       },
       { marketService, deepSeekApiKey: 'test-deepseek-key' },
     );
@@ -1055,6 +1067,112 @@ describe('app api routes', () => {
       answer: '这只基金短期要重点看回撤和风格延续性，不构成投资建议。',
       model: 'deepseek-v4-flash',
       sourceNotes: ['基于当前基金行情、历史走势和初始智能分析上下文。'],
+      tools: [{ name: 'memory', title: '对话记忆', status: 'used', summary: '读取历史对话。' }],
+      memory: { summary: '用户关注回撤风险。', facts: ['关注基金：华夏成长混合(000001)'], updatedAt: '2026-06-26T00:00:00.000Z' },
+    });
+  });
+
+  it('returns workspace-level AI analysis with Cloudflare env key', async () => {
+    getCloudflareContextMock.mockResolvedValueOnce({
+      env: { DEEPSEEK_API_KEY: 'cf-workspace-key' },
+      cf: undefined,
+      ctx: {},
+    });
+    buildAnalyzeWorkspaceResponseMock.mockResolvedValueOnce({
+      model: 'deepseek-v4-flash',
+      generatedAt: '2026-07-06T10:00:00.000Z',
+      discipline: {
+        framework: 'ai-berkshire-adapted',
+        dataFreshness: '收益口径截至 2026-07-06',
+        informationGrade: 'A',
+        confidence: 'medium',
+        sourceNotes: ['组合快照'],
+        uncertainty: ['持仓披露滞后'],
+      },
+      verdict: {
+        decision: '观察',
+        reason: '组合需要观察。',
+        actionPath: ['补齐资料'],
+      },
+      sections: [{ name: 'portfolio_review', title: '组合体检', summary: '检查集中度。', findings: [{ title: '集中度', detail: '第一大持仓偏高。', tone: 'warning' }] }],
+      redFlags: ['单只集中度偏高'],
+      watchPoints: ['最大回撤'],
+      nextReview: ['每周复盘'],
+      disclaimer: '不构成投资建议',
+    });
+
+    const response = await analyzeWorkspace(new Request('https://example.com/api/ai/analyze-workspace', {
+      method: 'POST',
+      body: JSON.stringify({
+        summary: {
+          totalMarketValue: 1200,
+          liveQuoteRatio: 100,
+          items: [{ fundCode: '000001', fundName: '华夏成长混合', marketValue: 1200, weight: 100, quoteStatus: 'ok' }],
+        },
+        watchlist: [{ fundCode: '110022', fundName: '易方达消费行业股票' }],
+        indices: [{ code: '000001.SH', name: '上证指数', value: 3200, change: 10, changePercent: 0.31, quoteTime: '2026-07-06 15:00:00' }],
+      }),
+    }));
+
+    expect(buildAnalyzeWorkspaceResponseMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        summary: expect.objectContaining({
+          items: [expect.objectContaining({ fundCode: '000001', fundName: '华夏成长混合' })],
+        }),
+        watchlist: [expect.objectContaining({ fundCode: '110022' })],
+      }),
+      { deepSeekApiKey: 'cf-workspace-key' },
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual(expect.objectContaining({
+      model: 'deepseek-v4-flash',
+      verdict: expect.objectContaining({ decision: '观察' }),
+      sections: [expect.objectContaining({ name: 'portfolio_review' })],
+    }));
+  });
+
+  it('uses process env fallback for workspace analysis when Cloudflare context is unavailable', async () => {
+    getCloudflareContextMock.mockRejectedValueOnce(new Error('no cf'));
+    buildAnalyzeWorkspaceResponseMock.mockResolvedValueOnce({
+      model: 'local-fallback',
+      generatedAt: '2026-07-06T10:00:00.000Z',
+      discipline: { framework: 'ai-berkshire-adapted', dataFreshness: '本地', informationGrade: 'C', confidence: 'low', sourceNotes: [], uncertainty: [] },
+      verdict: { decision: '需补充信息', reason: '资料不足', actionPath: ['补资料'] },
+      sections: [],
+      redFlags: [],
+      watchPoints: [],
+      nextReview: [],
+      disclaimer: '不构成投资建议',
+    });
+
+    const response = await analyzeWorkspace(new Request('https://example.com/api/ai/analyze-workspace', {
+      method: 'POST',
+      body: JSON.stringify({ summary: { items: [] }, watchlist: [], indices: [] }),
+    }));
+
+    expect(buildAnalyzeWorkspaceResponseMock).toHaveBeenCalledWith(expect.any(Object), { deepSeekApiKey: 'test-deepseek-key' });
+    expect(response.status).toBe(200);
+  });
+
+  it('maps workspace analysis service HttpErrors and unexpected failures', async () => {
+    buildAnalyzeWorkspaceResponseMock.mockRejectedValueOnce(new HttpError(400, 'WORKSPACE_INVALID', '组合快照格式不正确'));
+    const httpResponse = await analyzeWorkspace(new Request('https://example.com/api/ai/analyze-workspace', {
+      method: 'POST',
+      body: JSON.stringify({ summary: {}, watchlist: [], indices: [] }),
+    }));
+    expect(httpResponse.status).toBe(400);
+    await expect(httpResponse.json()).resolves.toEqual({
+      error: { code: 'WORKSPACE_INVALID', message: '组合快照格式不正确' },
+    });
+
+    buildAnalyzeWorkspaceResponseMock.mockRejectedValueOnce(new Error('workspace timeout'));
+    const genericResponse = await analyzeWorkspace(new Request('https://example.com/api/ai/analyze-workspace', {
+      method: 'POST',
+      body: JSON.stringify({ summary: {}, watchlist: [], indices: [] }),
+    }));
+    expect(genericResponse.status).toBe(502);
+    await expect(genericResponse.json()).resolves.toEqual({
+      error: { code: 'UPSTREAM_ERROR', message: 'Cloudflare 后端服务暂不可用，请稍后重试' },
     });
   });
 

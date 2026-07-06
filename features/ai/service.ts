@@ -17,12 +17,102 @@ export type AnalyzeFundFollowUpRequest = {
     outlook?: string;
     risk?: string;
   };
+  conversation?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  memory?: AnalyzeFundFollowUpMemory;
+  tools?: {
+    memory?: boolean;
+    sandbox?: boolean;
+    webSearch?: boolean;
+  };
+};
+
+export type AnalyzeFundFollowUpMemory = {
+  summary: string;
+  facts: string[];
+  updatedAt: string;
+};
+
+type WorkspaceSignalTone = 'positive' | 'warning' | 'danger' | 'neutral';
+
+export type AnalyzeWorkspaceRequest = {
+  summary: {
+    totalCost: number;
+    totalMarketValue: number;
+    totalProfit: number;
+    totalReturnRate: number;
+    estimatedDailyProfit: number;
+    dailyProfitAvailable: boolean;
+    dailyProfitDate?: string;
+    dailyProfitIsCurrent: boolean;
+    liveQuoteRatio: number;
+    riskSignals: Array<{ title: string; detail: string; tone: WorkspaceSignalTone }>;
+    reportSignals: Array<{ title: string; detail: string; tone: WorkspaceSignalTone }>;
+    actionSignals: Array<{ title: string; detail: string; tone: WorkspaceSignalTone }>;
+    items: Array<{
+      fundCode: string;
+      fundName: string;
+      marketValue: number;
+      costAmount: number;
+      profit: number;
+      returnRate: number;
+      weight: number;
+      estimatedDailyProfit: number;
+      dailyProfitAvailable: boolean;
+      dailyProfitDate?: string;
+      holdingDays?: number;
+      quoteStatus: 'ok' | 'missing';
+      targetWeight?: number;
+      alertPercent?: number;
+      note?: string;
+      quote?: Pick<FundQuote, 'code' | 'name' | 'assetType' | 'market' | 'netValue' | 'dailyChangePercent' | 'quoteDate' | 'quoteType' | 'source'>;
+    }>;
+  };
+  watchlist: Array<{ fundCode: string; fundName: string; createdAt?: string }>;
+  indices: Array<Pick<IndexQuote, 'code' | 'name' | 'value' | 'change' | 'changePercent' | 'quoteTime'>>;
+};
+
+export type AnalyzeWorkspaceResponse = {
+  model: string;
+  generatedAt: string;
+  discipline: {
+    framework: 'ai-berkshire-adapted';
+    dataFreshness: string;
+    informationGrade: 'A' | 'B' | 'C';
+    confidence: 'high' | 'medium' | 'low';
+    sourceNotes: string[];
+    uncertainty: string[];
+  };
+  verdict: {
+    decision: '通过' | '观察' | '回避' | '需补充信息';
+    reason: string;
+    actionPath: string[];
+  };
+  sections: Array<{
+    name: 'portfolio_review' | 'quality_screen' | 'buy_checklist' | 'thesis_tracker' | 'news_pulse';
+    title: string;
+    summary: string;
+    findings: Array<{ title: string; detail: string; tone: WorkspaceSignalTone }>;
+  }>;
+  redFlags: string[];
+  watchPoints: string[];
+  nextReview: string[];
+  disclaimer: string;
+};
+
+export type AnalyzeFundToolResult = {
+  name: 'memory' | 'sandbox' | 'web_search';
+  title: string;
+  status: 'used' | 'skipped';
+  summary: string;
+  details?: string[];
 };
 
 export type AnalyzeFundFollowUpResponse = {
   answer: string;
   model: string;
   sourceNotes: string[];
+  tools: AnalyzeFundToolResult[];
+  memory: AnalyzeFundFollowUpMemory;
 };
 
 export type AnalyzeFundResponse = {
@@ -43,6 +133,11 @@ type AnalyzeFundDependencies = {
   deepSeekApiKey?: string;
   deepSeekFetch?: typeof fetch;
   webResearchFetch?: typeof fetch;
+};
+
+type AnalyzeWorkspaceDependencies = {
+  deepSeekApiKey?: string;
+  deepSeekFetch?: typeof fetch;
 };
 
 export type AnalyzeFundStreamCallbacks = {
@@ -118,8 +213,29 @@ export function normalizeAnalyzeFundRequest(body: unknown): AnalyzeFundRequest {
   return { code };
 }
 
+function normalizeChatMessages(input: unknown): AnalyzeFundFollowUpRequest['conversation'] {
+  if (!Array.isArray(input)) return [];
+  return input.slice(-12).map((item) => {
+    const message = typeof item === 'object' && item !== null ? item as { role?: unknown; content?: unknown } : {};
+    const role = message.role === 'assistant' ? 'assistant' : 'user';
+    const content = String(message.content ?? '').trim().slice(0, 1200);
+    return content ? { role, content } : undefined;
+  }).filter((item): item is { role: 'user' | 'assistant'; content: string } => Boolean(item));
+}
+
+function normalizeFollowUpMemory(input: unknown): AnalyzeFundFollowUpMemory | undefined {
+  if (typeof input !== 'object' || input === null) return undefined;
+  const raw = input as { summary?: unknown; facts?: unknown; updatedAt?: unknown };
+  const summary = String(raw.summary ?? '').trim().slice(0, 1200);
+  const facts = Array.isArray(raw.facts)
+    ? raw.facts.map((fact) => String(fact).trim()).filter(Boolean).slice(-8).map((fact) => fact.slice(0, 220))
+    : [];
+  const updatedAt = String(raw.updatedAt ?? '').trim() || new Date().toISOString();
+  return summary || facts.length ? { summary, facts, updatedAt } : undefined;
+}
+
 export function normalizeAnalyzeFundFollowUpRequest(body: unknown): AnalyzeFundFollowUpRequest {
-  const payload = typeof body === 'object' && body !== null ? body as { code?: unknown; question?: unknown; context?: unknown } : {};
+  const payload = typeof body === 'object' && body !== null ? body as { code?: unknown; question?: unknown; context?: unknown; conversation?: unknown; memory?: unknown; tools?: unknown } : {};
   const code = String(payload.code ?? '').trim();
   if (!/^\d{6}$/.test(code)) {
     throw new HttpError(400, 'FUND_CODE_INVALID', '基金代码格式不正确');
@@ -134,7 +250,131 @@ export function normalizeAnalyzeFundFollowUpRequest(body: unknown): AnalyzeFundF
       .map((key) => [key, typeof rawContext[key] === 'string' ? String(rawContext[key]).slice(0, 900) : undefined])
       .filter(([, value]) => value),
   ) as AnalyzeFundFollowUpRequest['context'];
-  return { code, question, context };
+  const rawTools = typeof payload.tools === 'object' && payload.tools !== null ? payload.tools as Record<string, unknown> : {};
+  return {
+    code,
+    question,
+    context,
+    conversation: normalizeChatMessages(payload.conversation),
+    memory: normalizeFollowUpMemory(payload.memory),
+    tools: {
+      memory: rawTools.memory !== false,
+      sandbox: rawTools.sandbox !== false,
+      webSearch: rawTools.webSearch !== false,
+    },
+  };
+}
+
+function asFiniteNumber(value: unknown, fallback = 0) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
+function asWorkspaceTone(value: unknown): WorkspaceSignalTone {
+  return value === 'positive' || value === 'warning' || value === 'danger' || value === 'neutral' ? value : 'neutral';
+}
+
+function normalizeWorkspaceSignals(input: unknown): AnalyzeWorkspaceRequest['summary']['riskSignals'] {
+  if (!Array.isArray(input)) return [];
+  return input.slice(0, 12).map((item) => {
+    const signal = typeof item === 'object' && item !== null ? item as { title?: unknown; detail?: unknown; tone?: unknown } : {};
+    const title = String(signal.title ?? '').trim().slice(0, 80);
+    const detail = String(signal.detail ?? '').trim().slice(0, 240);
+    if (!title && !detail) return undefined;
+    return { title: title || '组合信号', detail, tone: asWorkspaceTone(signal.tone) };
+  }).filter((item): item is AnalyzeWorkspaceRequest['summary']['riskSignals'][number] => Boolean(item));
+}
+
+function normalizeWorkspaceItems(input: unknown): AnalyzeWorkspaceRequest['summary']['items'] {
+  if (!Array.isArray(input)) return [];
+  const items: AnalyzeWorkspaceRequest['summary']['items'] = [];
+  input.slice(0, 60).forEach((item) => {
+    const raw = typeof item === 'object' && item !== null ? item as Record<string, unknown> : {};
+    const fundCode = String(raw.fundCode ?? '').trim().slice(0, 24);
+    const fundName = String(raw.fundName ?? '').trim().slice(0, 120);
+    if (!fundCode && !fundName) return;
+    const quote = typeof raw.quote === 'object' && raw.quote !== null ? raw.quote as Record<string, unknown> : undefined;
+    items.push({
+      fundCode,
+      fundName: fundName || fundCode,
+      marketValue: asFiniteNumber(raw.marketValue),
+      costAmount: asFiniteNumber(raw.costAmount),
+      profit: asFiniteNumber(raw.profit),
+      returnRate: asFiniteNumber(raw.returnRate),
+      weight: asFiniteNumber(raw.weight),
+      estimatedDailyProfit: asFiniteNumber(raw.estimatedDailyProfit),
+      dailyProfitAvailable: raw.dailyProfitAvailable === true,
+      dailyProfitDate: typeof raw.dailyProfitDate === 'string' ? raw.dailyProfitDate.slice(0, 32) : undefined,
+      holdingDays: raw.holdingDays === undefined ? undefined : asFiniteNumber(raw.holdingDays),
+      quoteStatus: raw.quoteStatus === 'ok' ? 'ok' : 'missing',
+      targetWeight: raw.targetWeight === undefined ? undefined : asFiniteNumber(raw.targetWeight),
+      alertPercent: raw.alertPercent === undefined ? undefined : asFiniteNumber(raw.alertPercent),
+      note: typeof raw.note === 'string' ? raw.note.slice(0, 240) : undefined,
+      quote: quote ? {
+        code: String(quote.code ?? fundCode).slice(0, 24),
+        name: String(quote.name ?? fundName).slice(0, 120),
+        assetType: quote.assetType === 'stock' || quote.assetType === 'index' ? quote.assetType : 'fund',
+        market: quote.market === 'SH' || quote.market === 'SZ' || quote.market === 'BJ' || quote.market === 'HK' || quote.market === 'US' ? quote.market : undefined,
+        netValue: asFiniteNumber(quote.netValue),
+        dailyChangePercent: quote.dailyChangePercent === undefined ? undefined : asFiniteNumber(quote.dailyChangePercent),
+        quoteDate: String(quote.quoteDate ?? '').slice(0, 64),
+        quoteType: quote.quoteType === 'estimate' || quote.quoteType === 'fallback' ? quote.quoteType : 'official',
+        source: String(quote.source ?? '').slice(0, 120),
+      } : undefined,
+    });
+  });
+  return items;
+}
+
+export function normalizeAnalyzeWorkspaceRequest(body: unknown): AnalyzeWorkspaceRequest {
+  const payload = typeof body === 'object' && body !== null ? body as Record<string, unknown> : {};
+  const summary = typeof payload.summary === 'object' && payload.summary !== null ? payload.summary as Record<string, unknown> : {};
+  const watchlist: AnalyzeWorkspaceRequest['watchlist'] = [];
+  if (Array.isArray(payload.watchlist)) {
+    payload.watchlist.slice(0, 80).forEach((item) => {
+      const raw = typeof item === 'object' && item !== null ? item as Record<string, unknown> : {};
+      const fundCode = String(raw.fundCode ?? '').trim().slice(0, 24);
+      const fundName = String(raw.fundName ?? '').trim().slice(0, 120);
+      if (fundCode || fundName) {
+        watchlist.push({ fundCode, fundName: fundName || fundCode, createdAt: typeof raw.createdAt === 'string' ? raw.createdAt.slice(0, 64) : undefined });
+      }
+    });
+  }
+  const indices = Array.isArray(payload.indices)
+    ? payload.indices.slice(0, 24).map((item) => {
+      const raw = typeof item === 'object' && item !== null ? item as Record<string, unknown> : {};
+      const code = String(raw.code ?? '').trim().slice(0, 32);
+      const name = String(raw.name ?? '').trim().slice(0, 80);
+      return code || name ? {
+        code,
+        name: name || code,
+        value: asFiniteNumber(raw.value),
+        change: asFiniteNumber(raw.change),
+        changePercent: asFiniteNumber(raw.changePercent),
+        quoteTime: String(raw.quoteTime ?? '').slice(0, 64),
+      } : undefined;
+    }).filter((item): item is AnalyzeWorkspaceRequest['indices'][number] => Boolean(item))
+    : [];
+
+  return {
+    summary: {
+      totalCost: asFiniteNumber(summary.totalCost),
+      totalMarketValue: asFiniteNumber(summary.totalMarketValue),
+      totalProfit: asFiniteNumber(summary.totalProfit),
+      totalReturnRate: asFiniteNumber(summary.totalReturnRate),
+      estimatedDailyProfit: asFiniteNumber(summary.estimatedDailyProfit),
+      dailyProfitAvailable: summary.dailyProfitAvailable === true,
+      dailyProfitDate: typeof summary.dailyProfitDate === 'string' ? summary.dailyProfitDate.slice(0, 32) : undefined,
+      dailyProfitIsCurrent: summary.dailyProfitIsCurrent === true,
+      liveQuoteRatio: asFiniteNumber(summary.liveQuoteRatio),
+      riskSignals: normalizeWorkspaceSignals(summary.riskSignals),
+      reportSignals: normalizeWorkspaceSignals(summary.reportSignals),
+      actionSignals: normalizeWorkspaceSignals(summary.actionSignals),
+      items: normalizeWorkspaceItems(summary.items),
+    },
+    watchlist,
+    indices,
+  };
 }
 
 function buildLocalReport(fund: Pick<FundQuote, 'name' | 'code' | 'netValue' | 'officialNetValue' | 'quoteType'>, indicators: ReturnType<typeof computeFundIndicators>) {
@@ -172,13 +412,14 @@ async function prepareAnalyzeFund(
   request: AnalyzeFundRequest,
   dependencies: AnalyzeFundDependencies,
   callbacks?: AnalyzeFundStreamCallbacks,
+  options: { webResearch?: boolean } = {},
 ): Promise<AnalyzeFundPrepared> {
   callbacks?.onStatus?.('正在读取基金净值与历史走势...');
   const fund = await dependencies.marketService.getFund(request.code) as FundQuote;
   const history = await dependencies.marketService.getFundHistory(request.code, '1y') as FundHistoryPoint[];
   const indices = await dependencies.marketService.getIndices() as IndexQuote[];
-  callbacks?.onStatus?.('正在联网抓取公开材料...');
-  const researchSources = await collectResearchSources(fund, dependencies.webResearchFetch ?? fetch);
+  callbacks?.onStatus?.(options.webResearch === false ? '已按本轮工具设置跳过公开网页检索。' : '正在联网抓取公开材料...');
+  const researchSources = options.webResearch === false ? [] : await collectResearchSources(fund, dependencies.webResearchFetch ?? fetch);
   const indicators = computeFundIndicators(history);
   const steps: AnalyzeFundResponse['agent']['steps'] = [
     { name: 'collect_fund_quote', status: 'done', summary: `读取 ${fund.name} 当前净值 ${fund.netValue}` },
@@ -208,18 +449,369 @@ function buildFallbackAnalyzeFundResponse(prepared: AnalyzeFundPrepared): Analyz
   };
 }
 
-function buildFallbackFollowUpAnswer(request: AnalyzeFundFollowUpRequest, prepared: AnalyzeFundPrepared): AnalyzeFundFollowUpResponse {
+function workspaceDecision(score: number, missing: number): AnalyzeWorkspaceResponse['verdict']['decision'] {
+  if (missing > 0) return '需补充信息';
+  if (score >= 75) return '通过';
+  if (score >= 45) return '观察';
+  return '回避';
+}
+
+function workspaceInformationGrade(request: AnalyzeWorkspaceRequest): AnalyzeWorkspaceResponse['discipline']['informationGrade'] {
+  const hasHoldings = request.summary.items.length > 0;
+  const liveCoverage = request.summary.liveQuoteRatio;
+  const indexCount = request.indices.length;
+  if (hasHoldings && liveCoverage >= 80 && indexCount >= 3) return 'A';
+  if (hasHoldings && liveCoverage >= 50) return 'B';
+  return 'C';
+}
+
+function workspaceConfidence(grade: AnalyzeWorkspaceResponse['discipline']['informationGrade'], redFlagCount: number): AnalyzeWorkspaceResponse['discipline']['confidence'] {
+  if (grade === 'A' && redFlagCount === 0) return 'high';
+  if (grade === 'C' || redFlagCount >= 3) return 'low';
+  return 'medium';
+}
+
+function topWeightedItems(request: AnalyzeWorkspaceRequest) {
+  return [...request.summary.items].sort((a, b) => b.weight - a.weight);
+}
+
+function buildWorkspaceFallback(request: AnalyzeWorkspaceRequest, model: string): AnalyzeWorkspaceResponse {
+  const now = new Date().toISOString();
+  const items = request.summary.items;
+  const topItems = topWeightedItems(request);
+  const largest = topItems[0];
+  const missingItems = items.filter((item) => item.quoteStatus === 'missing');
+  const concentrated = largest?.weight !== undefined && largest.weight >= 30;
+  const heavyLosses = items.filter((item) => item.returnRate <= -12);
+  const dailyMovers = items.filter((item) => item.dailyProfitAvailable && Math.abs(item.estimatedDailyProfit) >= Math.max(50, request.summary.totalMarketValue * 0.003));
+  const weightedReturn = request.summary.totalReturnRate;
+  const hasHoldings = items.length > 0;
+  const redFlags = [
+    !hasHoldings ? '当前组合没有持仓，无法执行组合体检。' : '',
+    concentrated && largest ? `${largest.fundName} 权重 ${largest.weight.toFixed(1)}%，单只集中度需要先通过持有论文确认。` : '',
+    missingItems.length ? `${missingItems.length} 只持仓缺少实时净值，估值和收益判断置信度下降。` : '',
+    heavyLosses.length ? `${heavyLosses.length} 只持仓累计收益率低于 -12%，需要检查买入论文是否破裂。` : '',
+    request.summary.liveQuoteRatio < 70 ? `实时行情覆盖 ${request.summary.liveQuoteRatio.toFixed(0)}%，低于全局诊断建议阈值。` : '',
+  ].filter(Boolean);
+  const qualityFindings = [
+    {
+      title: '资料完整度',
+      detail: `持仓 ${items.length} 只，自选 ${request.watchlist.length} 只，实时覆盖 ${request.summary.liveQuoteRatio.toFixed(0)}%。`,
+      tone: request.summary.liveQuoteRatio >= 80 ? 'positive' as const : request.summary.liveQuoteRatio >= 50 ? 'warning' as const : 'danger' as const,
+    },
+    {
+      title: '集中度排雷',
+      detail: largest ? `第一大持仓 ${largest.fundName} 占比 ${largest.weight.toFixed(1)}%。${largest.weight >= 30 ? '需要防止单一风格主导组合。' : '单只集中度暂未越线。'}` : '暂无持仓，无法检查集中度。',
+      tone: largest && largest.weight >= 45 ? 'danger' as const : largest && largest.weight >= 30 ? 'warning' as const : hasHoldings ? 'positive' as const : 'neutral' as const,
+    },
+    {
+      title: '回撤与亏损',
+      detail: heavyLosses.length ? `重点复核 ${heavyLosses.slice(0, 3).map((item) => item.fundName).join('、')} 的持有理由。` : `组合累计收益率 ${weightedReturn.toFixed(2)}%，暂无明显深亏持仓。`,
+      tone: heavyLosses.length ? 'warning' as const : 'positive' as const,
+    },
+  ];
+  const portfolioFindings = [
+    ...request.summary.riskSignals.slice(0, 3),
+    {
+      title: '机会成本排序',
+      detail: topItems.length ? `优先复盘权重最高的 ${topItems.slice(0, 3).map((item) => `${item.fundName}(${item.weight.toFixed(1)}%)`).join('、')}。` : '添加持仓后才能排序机会成本。',
+      tone: topItems.length ? 'neutral' as const : 'warning' as const,
+    },
+  ];
+  const buyFindings = [
+    {
+      title: '买入前六关',
+      detail: '先确认产品类型、历史风格、基金经理、最大回撤、组合角色和分批纪律，六关未过不做一次性加仓。',
+      tone: 'neutral' as const,
+    },
+    {
+      title: '分批动作',
+      detail: concentrated ? '新增资金优先补低相关方向，不继续推高第一大持仓。' : '若要加仓，优先用定投或分批，不用短期涨跌做单次判断。',
+      tone: concentrated ? 'warning' as const : 'positive' as const,
+    },
+  ];
+  const thesisFindings = [
+    {
+      title: '持有论文',
+      detail: largest ? `先为 ${largest.fundName} 写清买入理由、核心假设和卖出红线。` : '暂无可追踪持仓。',
+      tone: largest ? 'warning' as const : 'neutral' as const,
+    },
+    {
+      title: '红线条件',
+      detail: '基金经理变更、风格漂移、连续深度跑输同类、单只权重超目标 8 个点，均触发重新评估。',
+      tone: 'neutral' as const,
+    },
+  ];
+  const pulseFindings = [
+    {
+      title: '异动归因',
+      detail: dailyMovers.length ? `今日贡献波动集中在 ${dailyMovers.slice(0, 3).map((item) => item.fundName).join('、')}，建议按基金持仓和同类指数拆解。` : '当前没有显著单日贡献异动。',
+      tone: dailyMovers.length ? 'warning' as const : 'positive' as const,
+    },
+    {
+      title: '市场背景',
+      detail: request.indices.length ? request.indices.slice(0, 3).map((index) => `${index.name} ${index.changePercent >= 0 ? '+' : ''}${index.changePercent.toFixed(2)}%`).join('；') : '未提供主要指数，无法判断市场 beta。',
+      tone: 'neutral' as const,
+    },
+  ];
+  const score = 100 - redFlags.length * 18 - (concentrated ? 24 : 0) + (request.summary.totalReturnRate > 0 ? 6 : 0);
+  const decision = workspaceDecision(score, missingItems.length);
+  const grade = workspaceInformationGrade(request);
+  return {
+    model,
+    generatedAt: now,
+    discipline: {
+      framework: 'ai-berkshire-adapted',
+      dataFreshness: request.summary.dailyProfitDate ? `收益口径截至 ${request.summary.dailyProfitDate}${request.summary.dailyProfitIsCurrent ? '，为当前交易日。' : '，可能不是当前交易日。'}` : '未提供日收益日期。',
+      informationGrade: grade,
+      confidence: workspaceConfidence(grade, redFlags.length),
+      sourceNotes: [
+        '本轮使用当前浏览器组合、持仓行情、自选基金和主要指数快照。',
+        '第一版采用 AI Berkshire 投研纪律改写为基金组合场景：组合体检、去劣筛选、买入检查、论文追踪、异动脉搏。',
+      ],
+      uncertainty: [
+        missingItems.length ? '部分持仓缺少实时净值。' : '',
+        request.watchlist.length === 0 ? '暂无自选基金作为替代机会池。' : '',
+        '基金持仓披露存在滞后，无法等同实时股票组合。',
+      ].filter(Boolean),
+    },
+    verdict: {
+      decision,
+      reason: decision === '通过'
+        ? '组合数据较完整且未触发明显硬红线，可以进入常规复盘。'
+        : decision === '需补充信息'
+          ? '部分关键行情缺失，先补齐净值和持仓代码，再做加减仓判断。'
+          : decision === '回避'
+            ? '当前红线较多，不建议基于这份快照继续加仓。'
+            : '组合需要观察，先处理集中度、亏损持仓和论文红线。',
+      actionPath: [
+        '先补齐缺失代码和实时净值，确认本轮数据口径。',
+        '按权重从高到低复盘每只核心基金的买入理由。',
+        '新增资金优先分批执行，并避免继续放大已过高的单一风格暴露。',
+      ],
+    },
+    sections: [
+      { name: 'portfolio_review', title: '组合体检', summary: '从集中度、机会成本和账户收益看全局是否健康。', findings: portfolioFindings },
+      { name: 'quality_screen', title: '去劣排雷', summary: '用硬指标先排除明显不适合继续加仓的情况。', findings: qualityFindings },
+      { name: 'buy_checklist', title: '买入检查', summary: '把 ai-berkshire 的买入前 Checklist 改成基金版分批纪律。', findings: buyFindings },
+      { name: 'thesis_tracker', title: '持有论文追踪', summary: '把“为什么持有”写成可验证假设，触发红线时重审。', findings: thesisFindings },
+      { name: 'news_pulse', title: '异动脉搏', summary: '快速识别是否有单日贡献、市场 beta 或事件驱动。', findings: pulseFindings },
+    ],
+    redFlags,
+    watchPoints: [
+      largest ? `${largest.fundName} 权重是否继续扩大。` : '',
+      '主要指数是否出现连续风格切换。',
+      '持仓基金经理、规模和重仓方向是否发生变化。',
+      '日收益贡献最大的基金是否连续三次成为主要拖累。',
+    ].filter(Boolean),
+    nextReview: [
+      '每周复盘一次组合集中度和当周贡献。',
+      '每月检查一次持仓基金是否偏离原始买入理由。',
+      '任何单只基金权重超过 35% 或亏损超过 12% 时立即重审。',
+    ],
+    disclaimer: '本分析仅用于学习和复盘，不构成投资建议、收益承诺或交易依据。',
+  };
+}
+
+function buildWorkspacePrompt(request: AnalyzeWorkspaceRequest) {
+  return `你是谨慎的基金组合研究 Agent。请借鉴 AI Berkshire 的投研纪律，但必须改写为中国基金/组合场景，不要输出股票深研套话。
+
+当前日期：${new Date().toISOString()}
+组合快照 JSON：${JSON.stringify(request)}
+
+必须覆盖五个模块：
+1. portfolio_review：组合体检，检查集中度、机会成本、现金/亏损/收益结构。
+2. quality_screen：去劣排雷，检查净值缺失、单只过重、深亏、实时覆盖不足、资料不足。
+3. buy_checklist：基金买入前检查，回答看得懂、产品质量、经理/风格、风险边界、组合角色、分批纪律。
+4. thesis_tracker：持有论文追踪，给出核心假设和卖出/重审红线。
+5. news_pulse：异动脉搏，基于今日收益贡献和主要指数判断是否需要归因。
+
+严格按 JSON 输出，不要 markdown：
+{
+  "discipline": {
+    "dataFreshness": "数据截止与口径",
+    "informationGrade": "A|B|C",
+    "confidence": "high|medium|low",
+    "sourceNotes": ["用了哪些本地/行情/指数信息"],
+    "uncertainty": ["哪些不知道或需要补资料"]
+  },
+  "verdict": {
+    "decision": "通过|观察|回避|需补充信息",
+    "reason": "一句话总判断",
+    "actionPath": ["下一步动作"]
+  },
+  "sections": [
+    {
+      "name": "portfolio_review|quality_screen|buy_checklist|thesis_tracker|news_pulse",
+      "title": "模块标题",
+      "summary": "模块摘要",
+      "findings": [
+        {"title":"发现", "detail":"证据和判断", "tone":"positive|warning|danger|neutral"}
+      ]
+    }
+  ],
+  "redFlags": ["红线"],
+  "watchPoints": ["观察点"],
+  "nextReview": ["复盘计划"],
+  "disclaimer": "不构成投资建议"
+}
+
+规则：
+- 不得编造未给出的基金经理、重仓股、财报或新闻。
+- 数据不足时明确写“需补充信息”。
+- 买卖问题只给观察条件、分批动作和风险边界。
+- 输出要具体引用组合里的基金名称、权重、收益或指数变化。`;
+}
+
+function normalizeWorkspaceSectionName(input: unknown): AnalyzeWorkspaceResponse['sections'][number]['name'] {
+  if (input === 'portfolio_review' || input === 'quality_screen' || input === 'buy_checklist' || input === 'thesis_tracker' || input === 'news_pulse') return input;
+  return 'portfolio_review';
+}
+
+function normalizeWorkspaceResponse(content: string, fallback: AnalyzeWorkspaceResponse): AnalyzeWorkspaceResponse {
+  try {
+    const parsed = JSON.parse(content) as Partial<AnalyzeWorkspaceResponse>;
+    const sections = Array.isArray(parsed.sections) ? parsed.sections.map((section) => {
+      const raw = typeof section === 'object' && section !== null ? section as Record<string, unknown> : {};
+      const findings = Array.isArray(raw.findings) ? raw.findings.map((finding) => {
+        const item = typeof finding === 'object' && finding !== null ? finding as Record<string, unknown> : {};
+        return {
+          title: String(item.title ?? '研究发现').slice(0, 80),
+          detail: String(item.detail ?? '').slice(0, 320),
+          tone: asWorkspaceTone(item.tone),
+        };
+      }).filter((finding) => finding.detail) : [];
+      return {
+        name: normalizeWorkspaceSectionName(raw.name),
+        title: String(raw.title ?? '全局分析').slice(0, 80),
+        summary: String(raw.summary ?? '').slice(0, 320),
+        findings: findings.length ? findings : [{ title: '补充信息', detail: '模型没有返回该模块的结构化发现。', tone: 'neutral' as const }],
+      };
+    }) : fallback.sections;
+    const discipline = typeof parsed.discipline === 'object' && parsed.discipline !== null ? parsed.discipline as Record<string, unknown> : {};
+    const verdict = typeof parsed.verdict === 'object' && parsed.verdict !== null ? parsed.verdict as Record<string, unknown> : {};
+    return {
+      model: fallback.model,
+      generatedAt: fallback.generatedAt,
+      discipline: {
+        framework: 'ai-berkshire-adapted',
+        dataFreshness: String(discipline.dataFreshness ?? fallback.discipline.dataFreshness),
+        informationGrade: discipline.informationGrade === 'A' || discipline.informationGrade === 'B' || discipline.informationGrade === 'C' ? discipline.informationGrade : fallback.discipline.informationGrade,
+        confidence: discipline.confidence === 'high' || discipline.confidence === 'medium' || discipline.confidence === 'low' ? discipline.confidence : fallback.discipline.confidence,
+        sourceNotes: Array.isArray(discipline.sourceNotes) ? discipline.sourceNotes.map(String).slice(0, 8) : fallback.discipline.sourceNotes,
+        uncertainty: Array.isArray(discipline.uncertainty) ? discipline.uncertainty.map(String).slice(0, 8) : fallback.discipline.uncertainty,
+      },
+      verdict: {
+        decision: verdict.decision === '通过' || verdict.decision === '观察' || verdict.decision === '回避' || verdict.decision === '需补充信息' ? verdict.decision : fallback.verdict.decision,
+        reason: String(verdict.reason ?? fallback.verdict.reason),
+        actionPath: Array.isArray(verdict.actionPath) ? verdict.actionPath.map(String).slice(0, 6) : fallback.verdict.actionPath,
+      },
+      sections,
+      redFlags: Array.isArray(parsed.redFlags) ? parsed.redFlags.map(String).slice(0, 8) : fallback.redFlags,
+      watchPoints: Array.isArray(parsed.watchPoints) ? parsed.watchPoints.map(String).slice(0, 8) : fallback.watchPoints,
+      nextReview: Array.isArray(parsed.nextReview) ? parsed.nextReview.map(String).slice(0, 6) : fallback.nextReview,
+      disclaimer: parsed.disclaimer || fallback.disclaimer,
+    };
+  } catch {
+    return {
+      ...fallback,
+      discipline: {
+        ...fallback.discipline,
+        uncertainty: [...fallback.discipline.uncertainty, 'AI 输出不是合法 JSON，已使用本地确定性全局诊断。'],
+      },
+    };
+  }
+}
+
+function buildFallbackFollowUpAnswer(
+  request: AnalyzeFundFollowUpRequest,
+  prepared: AnalyzeFundPrepared,
+  toolContext = buildFollowUpToolContext(request, prepared),
+): AnalyzeFundFollowUpResponse {
   const { fund, indicators } = prepared;
   const trendTone = indicators.shortMomentum >= 1 ? '短期动量偏强' : indicators.shortMomentum <= -1 ? '短期动量偏弱' : '短期动量震荡';
-  const answer = `${fund.name}(${fund.code}) 当前只能基于本地行情指标回答：近一年区间收益 ${indicators.totalReturn.toFixed(2)}%，最大回撤 ${indicators.maxDrawdown.toFixed(2)}%，${trendTone}。针对“${request.question}”，建议先把问题拆成三点观察：1）这笔资金的使用期限是否能覆盖波动周期；2）该基金在组合中的占比是否过高；3）后续净值是否继续扩大回撤或突破近期高点。未配置 DeepSeek key 时无法进行新的联网推理，因此这不是投资建议。`;
+  const memoryHint = toolContext.memory.summary ? `我记得前面讨论的重点是：${toolContext.memory.summary}。` : '';
+  const answer = `${fund.name}(${fund.code}) 当前只能基于本地行情指标回答：近一年区间收益 ${indicators.totalReturn.toFixed(2)}%，最大回撤 ${indicators.maxDrawdown.toFixed(2)}%，${trendTone}。${memoryHint}针对“${request.question}”，建议先把问题拆成三点观察：1）这笔资金的使用期限是否能覆盖波动周期；2）该基金在组合中的占比是否过高；3）后续净值是否继续扩大回撤或突破近期高点。未配置 DeepSeek key 时无法进行新的联网推理，因此这不是投资建议。`;
   return {
     answer,
     model: 'local-fallback',
     sourceNotes: ['未配置 DeepSeek key 或 AI 不可用时使用本地确定性指标回答；不构成投资建议。'],
+    tools: toolContext.tools,
+    memory: toolContext.memory,
   };
 }
 
-function buildFollowUpPrompt(request: AnalyzeFundFollowUpRequest, prepared: AnalyzeFundPrepared) {
+function buildMemorySummary(request: AnalyzeFundFollowUpRequest) {
+  const facts = request.memory?.facts?.slice(-4).join('；') ?? '';
+  const conversation = (request.conversation ?? [])
+    .slice(-6)
+    .map((message) => `${message.role === 'user' ? '用户' : '助手'}：${message.content.slice(0, 180)}`)
+    .join('；');
+  const current = `最近提问：${request.question}`;
+  return [
+    facts ? `已知事实：${facts}` : '',
+    conversation,
+    current,
+  ].filter(Boolean).join('；').slice(0, 700);
+}
+
+function buildFollowUpToolContext(request: AnalyzeFundFollowUpRequest, prepared: AnalyzeFundPrepared) {
+  const tools: AnalyzeFundToolResult[] = [];
+  const memoryEnabled = request.tools?.memory !== false;
+  const memorySummary = memoryEnabled ? buildMemorySummary(request) : (request.memory?.summary ?? '');
+  const memoryFacts = memoryEnabled
+    ? [
+      ...(request.memory?.facts ?? []),
+      `关注基金：${prepared.fund.name}(${prepared.fund.code})`,
+      `最新问题：${request.question}`,
+    ].filter(Boolean).slice(-8)
+    : (request.memory?.facts ?? []).slice(-8);
+  const memory: AnalyzeFundFollowUpMemory = {
+    summary: memorySummary,
+    facts: Array.from(new Set(memoryFacts)),
+    updatedAt: new Date().toISOString(),
+  };
+
+  tools.push(!memoryEnabled
+    ? { name: 'memory', title: '对话记忆', status: 'skipped', summary: '用户关闭了记忆工具，本轮不读取历史对话。' }
+    : { name: 'memory', title: '对话记忆', status: 'used', summary: `读取 ${request.conversation?.length ?? 0} 条对话并更新基金讨论摘要。`, details: memory.facts });
+
+  const sample = prepared.history.slice(-60);
+  const latest = sample.at(-1)?.netValue ?? prepared.fund.netValue;
+  const previous = sample.at(-6)?.netValue ?? sample.at(0)?.netValue ?? latest;
+  const recentReturn = previous ? ((latest - previous) / previous) * 100 : 0;
+  tools.push(request.tools?.sandbox === false
+    ? { name: 'sandbox', title: '指标沙盒', status: 'skipped', summary: '用户关闭了沙盒工具，本轮未重新计算行情指标。' }
+    : {
+      name: 'sandbox',
+      title: '指标沙盒',
+      status: 'used',
+      summary: `重新计算近 ${sample.length} 个净值点：近 5 期约 ${recentReturn.toFixed(2)}%，最大回撤 ${prepared.indicators.maxDrawdown.toFixed(2)}%。`,
+      details: [
+        `样本数 ${prepared.indicators.sampleSize}`,
+        `区间收益 ${prepared.indicators.totalReturn.toFixed(2)}%`,
+        `波动率 ${prepared.indicators.volatility.toFixed(2)}`,
+        `趋势斜率 ${prepared.indicators.trendSlope.toFixed(2)}`,
+      ],
+    });
+
+  tools.push(request.tools?.webSearch === false
+    ? { name: 'web_search', title: 'Web Search', status: 'skipped', summary: '用户关闭了 Web Search，本轮只使用已有行情与报告上下文。' }
+    : {
+      name: 'web_search',
+      title: 'Web Search',
+      status: prepared.researchSources.length > 0 ? 'used' : 'skipped',
+      summary: prepared.researchSources.length > 0 ? `读取 ${prepared.researchSources.length} 条公开网页/搜索材料。` : '未检索到可用网页材料，回退到行情与历史净值。',
+      details: prepared.researchSources.map((source) => `${source.title}：${source.summary.slice(0, 140)}`),
+    });
+  return { tools, memory };
+}
+
+function buildFollowUpPrompt(
+  request: AnalyzeFundFollowUpRequest,
+  prepared: AnalyzeFundPrepared,
+  toolContext = buildFollowUpToolContext(request, prepared),
+) {
   return `你是谨慎的中国公募基金研究助理。用户已经看过一份初始基金分析报告，现在在报告后继续追问。请直接回答追问，保持简洁、可执行、基于证据，不构成投资建议。
 
 基金：${prepared.fund.name} (${prepared.fund.code})
@@ -230,6 +822,9 @@ function buildFollowUpPrompt(request: AnalyzeFundFollowUpRequest, prepared: Anal
 主要指数：${JSON.stringify(prepared.indices.slice(0, 12))}
 公开材料摘要：${JSON.stringify(prepared.researchSources)}
 上一轮分析摘要：${JSON.stringify(request.context ?? {})}
+对话记忆：${JSON.stringify(toolContext.memory)}
+最近多轮对话：${JSON.stringify(request.conversation ?? [])}
+工具调用结果：${JSON.stringify(toolContext.tools)}
 
 用户追问：${request.question}
 
@@ -237,7 +832,8 @@ function buildFollowUpPrompt(request: AnalyzeFundFollowUpRequest, prepared: Anal
 1. 用中文回答，最多 4 段；
 2. 如果用户问买卖决策，给“观察条件/分批动作/风险边界”，不要承诺收益；
 3. 如果证据不足，明确说明证据不足；
-4. 结尾保留“不构成投资建议”的风险提示。`;
+4. 可以自然引用记忆、Web Search、指标沙盒的结果，但不要编造工具没有给出的事实；
+5. 结尾保留“不构成投资建议”的风险提示。`;
 }
 
 async function readDeepSeekStream(
@@ -396,14 +992,46 @@ export async function streamAnalyzeFundResponse(
   };
 }
 
+export async function buildAnalyzeWorkspaceResponse(
+  request: AnalyzeWorkspaceRequest,
+  dependencies: AnalyzeWorkspaceDependencies,
+): Promise<AnalyzeWorkspaceResponse> {
+  const fallback = buildWorkspaceFallback(request, dependencies.deepSeekApiKey ? 'deepseek-v4-flash-fallback' : 'local-fallback');
+  if (!dependencies.deepSeekApiKey) return fallback;
+
+  const deepSeekFetch = dependencies.deepSeekFetch ?? fetch;
+  const response = await deepSeekFetch('https://api.deepseek.com/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${dependencies.deepSeekApiKey}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: 'deepseek-v4-flash',
+      messages: [
+        { role: 'system', content: '你是谨慎的基金组合研究助理。必须输出合法 JSON，必须标明不构成投资建议。' },
+        { role: 'user', content: buildWorkspacePrompt(request) },
+      ],
+      temperature: 0.2,
+    }),
+  });
+  if (!response.ok) {
+    return fallback;
+  }
+  const data = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  const content = data.choices?.[0]?.message?.content?.trim();
+  return content ? normalizeWorkspaceResponse(content, { ...fallback, model: 'deepseek-v4-flash' }) : fallback;
+}
+
 export async function buildAnalyzeFundFollowUpResponse(
   request: AnalyzeFundFollowUpRequest,
   dependencies: AnalyzeFundDependencies,
 ): Promise<AnalyzeFundFollowUpResponse> {
   const deepSeekFetch = dependencies.deepSeekFetch ?? fetch;
-  const prepared = await prepareAnalyzeFund(request, dependencies);
+  const prepared = await prepareAnalyzeFund(request, dependencies, undefined, { webResearch: request.tools?.webSearch !== false });
+  const toolContext = buildFollowUpToolContext(request, prepared);
   if (!dependencies.deepSeekApiKey) {
-    return buildFallbackFollowUpAnswer(request, prepared);
+    return buildFallbackFollowUpAnswer(request, prepared, toolContext);
   }
 
   const response = await deepSeekFetch('https://api.deepseek.com/chat/completions', {
@@ -416,7 +1044,7 @@ export async function buildAnalyzeFundFollowUpResponse(
       model: 'deepseek-v4-flash',
       messages: [
         { role: 'system', content: '你是谨慎的基金研究助理，回答必须基于数据，不构成投资建议。' },
-        { role: 'user', content: buildFollowUpPrompt(request, prepared) },
+        { role: 'user', content: buildFollowUpPrompt(request, prepared, toolContext) },
       ],
       temperature: 0.22,
     }),
@@ -430,5 +1058,7 @@ export async function buildAnalyzeFundFollowUpResponse(
     answer,
     model: 'deepseek-v4-flash',
     sourceNotes: ['结合当前行情、历史净值、主要指数和上一轮分析上下文生成；不构成投资建议。'],
+    tools: toolContext.tools,
+    memory: toolContext.memory,
   };
 }

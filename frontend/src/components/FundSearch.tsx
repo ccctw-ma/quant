@@ -3,7 +3,7 @@
 import { Bot, Layers, LoaderCircle, Search, Star, WalletCards } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api';
-import type { FundAnalysisResponse, FundHistoryPoint, FundHoldings, FundQuote, WatchItem } from '../types';
+import type { FundAnalysisFollowUpMemory, FundAnalysisFollowUpMessage, FundAnalysisResponse, FundHistoryPoint, FundHoldings, FundQuote, WatchItem } from '../types';
 import { FundAnalysisPanel } from './FundAnalysisPanel';
 import { FundTrendChart } from './FundTrendChart';
 import { Badge } from './ui/badge';
@@ -43,7 +43,8 @@ export function FundSearch({ query, setQuery, results, selectedFund, history, be
   const [analysisMap, setAnalysisMap] = useState<Record<string, FundAnalysisResponse>>({});
   const [analysisStatusMap, setAnalysisStatusMap] = useState<Record<string, string>>({});
   const [analysisDraftMap, setAnalysisDraftMap] = useState<Record<string, string>>({});
-  const [followUpMessagesMap, setFollowUpMessagesMap] = useState<Record<string, Array<{ role: 'user' | 'assistant'; content: string; model?: string }>>>({});
+  const [followUpMessagesMap, setFollowUpMessagesMap] = useState<Record<string, FundAnalysisFollowUpMessage[]>>({});
+  const [followUpMemoryMap, setFollowUpMemoryMap] = useState<Record<string, FundAnalysisFollowUpMemory>>({});
   const [followUpLoadingCode, setFollowUpLoadingCode] = useState<string>();
   const [followUpErrorMap, setFollowUpErrorMap] = useState<Record<string, string>>({});
   const selectedIsStock = selectedFund?.assetType === 'stock';
@@ -84,16 +85,18 @@ export function FundSearch({ query, setQuery, results, selectedFund, history, be
     }));
     setFollowUpLoadingCode(code);
     try {
+      const conversation = [...(followUpMessagesMap[code] ?? []), { role: 'user' as const, content: question }];
       const response = await api.askFundAnalysisFollowUp(code, question, {
         summary: analysis.report.summary,
         trend: analysis.report.trend,
         marketDrivers: analysis.report.marketDrivers,
         outlook: analysis.report.outlook,
         risk: analysis.report.risk,
-      });
+      }, conversation, followUpMemoryMap[code]);
+      setFollowUpMemoryMap((current) => ({ ...current, [code]: response.memory }));
       setFollowUpMessagesMap((current) => ({
         ...current,
-        [code]: [...(current[code] ?? []), { role: 'assistant', content: response.answer, model: response.model }],
+        [code]: [...(current[code] ?? []), { role: 'assistant', content: response.answer, model: response.model, tools: response.tools }],
       }));
     } catch (caught) {
       setFollowUpErrorMap((current) => ({ ...current, [code]: caught instanceof Error ? caught.message : '追问暂不可用' }));
@@ -163,6 +166,7 @@ export function FundSearch({ query, setQuery, results, selectedFund, history, be
               followUpMessages={followUpMessagesMap[selectedFund.code]}
               followUpLoading={followUpLoadingCode === selectedFund.code}
               followUpError={followUpErrorMap[selectedFund.code]}
+              followUpMemory={followUpMemoryMap[selectedFund.code]}
               onAskFollowUp={(question) => askFundFollowUp(selectedFund.code, question)}
               onClose={() => setAnalysisOpen(false)}
             />

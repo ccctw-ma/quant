@@ -40,6 +40,8 @@ export type HoldingInput = {
   recordedMarketValue?: number;
   purchaseDate?: string;
   note?: string;
+  createdAt?: string;
+  updatedAt?: string;
 };
 
 export type WatchItemInput = {
@@ -84,6 +86,8 @@ export function createPortfolioRepository(db: D1Database, nowIso = () => new Dat
 
     async addHolding(portfolioId: string, input: HoldingInput) {
       const timestamp = nowIso();
+      const createdAt = input.createdAt ?? timestamp;
+      const updatedAt = input.updatedAt ?? timestamp;
       await db
         .prepare(`
           insert into holdings (id, portfolio_id, fund_code, fund_name, shares, cost_amount, recorded_market_value, purchase_date, note, created_at, updated_at)
@@ -107,8 +111,8 @@ export function createPortfolioRepository(db: D1Database, nowIso = () => new Dat
           input.recordedMarketValue ?? null,
           input.purchaseDate ?? null,
           input.note ?? null,
-          timestamp,
-          timestamp,
+          createdAt,
+          updatedAt,
         )
         .run();
     },

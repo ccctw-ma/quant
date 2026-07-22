@@ -787,6 +787,42 @@ describe('app api routes', () => {
     expect(payload.watchlist).toEqual([expect.objectContaining({ fundCode: '110022' })]);
   });
 
+  it('preserves client holding timestamps during PUT sync', async () => {
+    const db = new FakeD1();
+    db.portfolios.push({
+      id: 'portfolio-1',
+      userId: null,
+      name: '默认组合',
+      createdAt: '2026-07-22T00:00:00.000Z',
+      updatedAt: '2026-07-22T00:00:00.000Z',
+    });
+    (globalThis as { GG_FUND_DB?: FakeD1 }).GG_FUND_DB = db;
+
+    const response = await syncDefaultPortfolio(new Request('https://example.com/api/portfolio/default', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        holdings: [{
+          fundCode: '000001',
+          fundName: '华夏成长混合',
+          costAmount: 900,
+          recordedMarketValue: 1000,
+          createdAt: '2026-05-01T00:00:00.000Z',
+          updatedAt: '2026-05-02T00:00:00.000Z',
+        }],
+        watchlist: [],
+      }),
+    }));
+
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload.holdings[0]).toEqual(expect.objectContaining({
+      fundCode: '000001',
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-02T00:00:00.000Z',
+    }));
+  });
+
   it('rejects PUT sync payloads that are not arrays', async () => {
     const db = new FakeD1();
     (globalThis as { GG_FUND_DB?: FakeD1 }).GG_FUND_DB = db;

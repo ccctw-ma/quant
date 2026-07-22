@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import App from './App';
+import App, { preserveLocalHoldingRestoreMetadata } from './App';
 import { api } from './api';
 
 const fund = { code: '000001', name: '华夏成长混合', netValue: 1.35, quoteDate: '2026-05-29', quoteType: 'estimate' as const, source: 'test' };
@@ -131,6 +131,44 @@ describe('App', () => {
 
     expect(errorSpy.mock.calls.some((call) => String(call[0]).includes('Hydration failed'))).toBe(false);
     errorSpy.mockRestore();
+  });
+
+  it('keeps the earlier local import basis when restoring an older remote portfolio snapshot', () => {
+    const restored = preserveLocalHoldingRestoreMetadata(
+      [{
+        id: 'remote-random-id',
+        fundCode: '000001',
+        fundName: '华夏成长混合',
+        recordedMarketValue: 1000,
+        costAmount: 900,
+        createdAt: '2026-07-22T00:00:00.000Z',
+        updatedAt: '2026-07-22T00:00:00.000Z',
+      }],
+      [{
+        id: 'local-import-id',
+        fundCode: '000001',
+        fundName: '华夏成长混合',
+        recordedMarketValue: 1000,
+        costAmount: 900,
+        platform: 'alipay',
+        accountName: '家庭账本',
+        codeSource: 'auto',
+        targetWeight: 25,
+        alertPercent: 12,
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+      }],
+    );
+
+    expect(restored[0]).toEqual(expect.objectContaining({
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-07-22T00:00:00.000Z',
+      platform: 'alipay',
+      accountName: '家庭账本',
+      codeSource: 'auto',
+      targetWeight: 25,
+      alertPercent: 12,
+    }));
   });
 
   it('loads the authenticated portfolio before syncing local state', async () => {

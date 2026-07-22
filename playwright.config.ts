@@ -9,7 +9,7 @@ export default defineConfig({
     trace: 'on-first-retry',
   },
   webServer: {
-    command: 'bun run dev',
+    command: 'bun run test:e2e:server',
     url: 'http://127.0.0.1:3000',
     reuseExistingServer: false,
     timeout: 120_000,

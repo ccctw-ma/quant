@@ -137,4 +137,30 @@ describe('portfolio repository', () => {
     expect(snapshot.holdings[0]).toEqual(expect.objectContaining({ fundCode: 'ALIPAY001', recordedMarketValue: 8500 }));
     expect(snapshot.watchlist).toEqual([expect.objectContaining({ fundCode: '110022' })]);
   });
+
+  it('preserves client holding timestamps when replacing a synced snapshot', async () => {
+    const db = new FakeD1();
+    const repository = createPortfolioRepository(db as never, () => '2026-07-22T00:00:00.000Z');
+    const portfolio = await repository.ensureDefaultPortfolio();
+
+    await repository.replaceSnapshot(
+      portfolio.id,
+      [{
+        fundCode: '000001',
+        fundName: '华夏成长混合',
+        costAmount: 900,
+        recordedMarketValue: 1000,
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-02T00:00:00.000Z',
+      }],
+      [],
+    );
+
+    const snapshot = await repository.getSnapshot(portfolio.id);
+    expect(snapshot.holdings[0]).toEqual(expect.objectContaining({
+      fundCode: '000001',
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-02T00:00:00.000Z',
+    }));
+  });
 });

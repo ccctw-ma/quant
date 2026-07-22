@@ -71,6 +71,8 @@ type HoldingPayload = {
   recordedMarketValue?: unknown;
   purchaseDate?: unknown;
   note?: unknown;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 };
 
 type SyncPayload = {
@@ -103,6 +105,8 @@ export async function PUT(request: Request) {
         recordedMarketValue: isPositive(item.recordedMarketValue) ? (item.recordedMarketValue as number) : undefined,
         purchaseDate: typeof item.purchaseDate === 'string' ? item.purchaseDate : undefined,
         note: typeof item.note === 'string' ? item.note : undefined,
+        createdAt: typeof item.createdAt === 'string' ? item.createdAt : undefined,
+        updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined,
       }));
 
     const watchlist = payload.watchlist

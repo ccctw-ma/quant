@@ -39,6 +39,42 @@ function pageFromHash(hash: string): WorkspacePage {
   return hashPageMap[key] ?? 'workspace';
 }
 
+function timestampMs(value?: string) {
+  if (!value) return undefined;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function findLocalHolding(remote: Holding, localHoldings: Holding[]) {
+  return localHoldings.find((holding) => holding.id === remote.id)
+    ?? localHoldings.find((holding) => holding.fundCode === remote.fundCode);
+}
+
+export function preserveLocalHoldingRestoreMetadata(remoteHoldings: Holding[], localHoldings: Holding[]) {
+  return remoteHoldings.map((remote) => {
+    const local = findLocalHolding(remote, localHoldings);
+    if (!local) return remote;
+
+    const localCreatedAt = timestampMs(local.createdAt);
+    const remoteCreatedAt = timestampMs(remote.createdAt);
+    const createdAt = localCreatedAt !== undefined && (remoteCreatedAt === undefined || localCreatedAt < remoteCreatedAt)
+      ? local.createdAt
+      : remote.createdAt;
+
+    return {
+      ...remote,
+      codeSource: remote.codeSource ?? local.codeSource,
+      accountName: remote.accountName ?? local.accountName,
+      platform: remote.platform ?? local.platform,
+      targetWeight: remote.targetWeight ?? local.targetWeight,
+      alertPercent: remote.alertPercent ?? local.alertPercent,
+      purchaseDate: remote.purchaseDate ?? local.purchaseDate,
+      recordedMarketValue: remote.recordedMarketValue ?? local.recordedMarketValue,
+      createdAt,
+    };
+  });
+}
+
 export default function App({ initialData }: { initialData?: AppInitialData }) {
   const [indices, setIndices] = useState<IndexQuote[]>(() => initialData?.indices ?? []);
   const [marketLoading, setMarketLoading] = useState(() => !initialData?.indices?.length);
@@ -111,7 +147,7 @@ export default function App({ initialData }: { initialData?: AppInitialData }) {
         if (cancelled) return;
         const remoteHasData = snapshot.holdings.length > 0 || snapshot.watchlist.length > 0;
         if (remoteHasData) {
-          setHoldings(snapshot.holdings);
+          setHoldings(preserveLocalHoldingRestoreMetadata(snapshot.holdings, loadHoldings()));
           setWatchlist(snapshot.watchlist);
         }
         setRemotePortfolioReady(true);

@@ -51,15 +51,16 @@ describe('Wrangler OpenNext config', () => {
 });
 
 describe('Playwright Next.js smoke config', () => {
-  it('runs the Next-only core smoke spec through the Next dev server', () => {
+  it('runs the Next-only core smoke spec through the built Next server', () => {
     const packageJson = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
       scripts?: Record<string, string>;
     };
     const playwrightConfig = readFileSync(join(process.cwd(), 'playwright.config.ts'), 'utf8');
 
     expect(packageJson.scripts?.['test:e2e']).toBe('playwright test tests/e2e/next-core.spec.ts tests/e2e/email-login.spec.ts tests/fund-flow.spec.ts');
+    expect(packageJson.scripts?.['test:e2e:server']).toBe('next start --hostname 0.0.0.0');
     expect(playwrightConfig).toContain("baseURL: 'http://127.0.0.1:3000'");
-    expect(playwrightConfig).toContain("command: 'bun run dev'");
+    expect(playwrightConfig).toContain("command: 'bun run test:e2e:server'");
     expect(playwrightConfig).toContain("url: 'http://127.0.0.1:3000'");
     expect(playwrightConfig).not.toContain('dev:web');
     expect(playwrightConfig).not.toContain('dev:api');

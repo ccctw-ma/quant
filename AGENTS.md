@@ -23,6 +23,8 @@ bun run test:e2e
 
 `bun run coverage` is a hard gate: Statements, Branches, Functions, and Lines must all be at least 90% within the configured unit-coverage scope. Large UI orchestration, route glue, and external market-adapter files excluded from the unit gate must remain covered by focused tests and the E2E suite; do not report work complete if the 90% coverage gate fails.
 
+`bun run test:e2e` uses `bun run test:e2e:server` to serve the already-built Next app with `next start`; run it after `bun run build` so Playwright does not depend on Next dev / Turbopack file watchers.
+
 When Midscene behavior changes, also run:
 
 ```bash

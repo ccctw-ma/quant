@@ -19,6 +19,7 @@
     "test": "vitest run",
     "coverage": "vitest run --coverage",
     "test:e2e": "playwright test tests/e2e/next-core.spec.ts tests/e2e/email-login.spec.ts tests/fund-flow.spec.ts",
+    "test:e2e:server": "next start --hostname 0.0.0.0",
     "test:midscene": "zsh scripts/test-midscene.sh",
     "check": "bun run lint && bun run test && bun run coverage && bun run build && bun run test:e2e",
     "precommit:install": "git config core.hooksPath .githooks",

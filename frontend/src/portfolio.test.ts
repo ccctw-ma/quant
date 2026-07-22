@@ -151,6 +151,50 @@ describe('calculatePortfolioSummary', () => {
     });
   });
 
+  it('keeps cumulative profit tied to the original import date for amount-only holdings', () => {
+    const quote = {
+      code: '000001',
+      name: '华夏成长混合',
+      netValue: 1.5,
+      dailyChangePercent: 0,
+      quoteDate: '2026-07-22',
+      source: 'test',
+    };
+    const history = {
+      '000001': [
+        { date: '2026-05-01', netValue: 1 },
+        { date: '2026-07-22', netValue: 1.5 },
+      ],
+    };
+    const importedHolding: Holding = {
+      id: 'amount-only-1',
+      fundCode: '000001',
+      fundName: '华夏成长混合',
+      recordedMarketValue: 1000,
+      costAmount: 900,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+    };
+
+    const summary = calculatePortfolioSummary(
+      [importedHolding],
+      { '000001': quote },
+      history,
+      new Date('2026-07-22T10:00:00+08:00'),
+    );
+    const wronglyRebasedSummary = calculatePortfolioSummary(
+      [{ ...importedHolding, createdAt: '2026-07-22T00:00:00.000Z' }],
+      { '000001': quote },
+      history,
+      new Date('2026-07-22T10:00:00+08:00'),
+    );
+
+    expect(summary.totalMarketValue).toBeCloseTo(1500, 2);
+    expect(summary.totalProfit).toBeCloseTo(600, 2);
+    expect(wronglyRebasedSummary.totalMarketValue).toBeCloseTo(1000, 2);
+    expect(wronglyRebasedSummary.totalProfit).toBeCloseTo(100, 2);
+  });
+
   it('shows the latest quoted daily profit on weekends and labels the quote date', () => {
     const summary = calculatePortfolioSummary(
       holdings,

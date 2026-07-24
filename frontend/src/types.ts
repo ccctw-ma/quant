@@ -4,8 +4,10 @@ export type Holding = {
   fundName: string;
   /** 代码来源：auto = 按名称自动补全，manual = 用户手动填写/确认。 */
   codeSource?: 'auto' | 'manual';
+  /** 真实持仓份额。存在时累计盈亏按 shares * 最新净值/单价 计算。 */
   shares?: number;
   costAmount: number;
+  /** 仅作为平台截图/手填的记录市值；没有 shares 时不再反推份额。 */
   recordedMarketValue?: number;
   recordedDailyProfit?: number;
   accountName?: string;
@@ -207,6 +209,7 @@ export type PortfolioItem = Holding & {
   dailyProfitIsCurrent: boolean;
   holdingDays?: number;
   quoteStatus: 'ok' | 'missing';
+  valuationMethod: 'shares' | 'recorded';
 };
 
 export type PortfolioLedger = {

@@ -108,7 +108,7 @@ describe('calculatePortfolioSummary', () => {
     expect(summary.riskSignals.map((signal) => signal.title)).toContain('净值缺失');
   });
 
-  it('revalues imported amount-only holdings from historical net values and live quotes', () => {
+  it('keeps amount-only imported holdings at recorded market value instead of inventing shares', () => {
     const summary = calculatePortfolioSummary(
       [
         {
@@ -140,18 +140,19 @@ describe('calculatePortfolioSummary', () => {
       new Date('2026-05-29T10:30:00+08:00'),
     );
 
-    expect(summary.totalMarketValue).toBeCloseTo(1200, 2);
-    expect(summary.totalProfit).toBeCloseTo(300, 2);
-    expect(summary.totalReturnRate).toBeCloseTo(33.3333, 4);
-    expect(summary.estimatedDailyProfit).toBeCloseTo(23.5294, 4);
+    expect(summary.totalMarketValue).toBeCloseTo(1000, 2);
+    expect(summary.totalProfit).toBeCloseTo(100, 2);
+    expect(summary.totalReturnRate).toBeCloseTo(11.1111, 4);
+    expect(summary.estimatedDailyProfit).toBeCloseTo(19.6078, 4);
     expect(summary.items[0]).toMatchObject({
-      marketValue: 1200,
-      profit: 300,
+      marketValue: 1000,
+      profit: 100,
       quoteStatus: 'ok',
+      valuationMethod: 'recorded',
     });
   });
 
-  it('keeps cumulative profit tied to the original import date for amount-only holdings', () => {
+  it('uses real shares and latest unit price for cumulative profit when shares are available', () => {
     const quote = {
       code: '000001',
       name: '华夏成长混合',
@@ -170,6 +171,7 @@ describe('calculatePortfolioSummary', () => {
       id: 'amount-only-1',
       fundCode: '000001',
       fundName: '华夏成长混合',
+      shares: 1000,
       recordedMarketValue: 1000,
       costAmount: 900,
       createdAt: '2026-05-01T00:00:00.000Z',
@@ -182,8 +184,8 @@ describe('calculatePortfolioSummary', () => {
       history,
       new Date('2026-07-22T10:00:00+08:00'),
     );
-    const wronglyRebasedSummary = calculatePortfolioSummary(
-      [{ ...importedHolding, createdAt: '2026-07-22T00:00:00.000Z' }],
+    const amountOnlySummary = calculatePortfolioSummary(
+      [{ ...importedHolding, shares: undefined }],
       { '000001': quote },
       history,
       new Date('2026-07-22T10:00:00+08:00'),
@@ -191,8 +193,10 @@ describe('calculatePortfolioSummary', () => {
 
     expect(summary.totalMarketValue).toBeCloseTo(1500, 2);
     expect(summary.totalProfit).toBeCloseTo(600, 2);
-    expect(wronglyRebasedSummary.totalMarketValue).toBeCloseTo(1000, 2);
-    expect(wronglyRebasedSummary.totalProfit).toBeCloseTo(100, 2);
+    expect(summary.items[0].valuationMethod).toBe('shares');
+    expect(amountOnlySummary.totalMarketValue).toBeCloseTo(1000, 2);
+    expect(amountOnlySummary.totalProfit).toBeCloseTo(100, 2);
+    expect(amountOnlySummary.items[0].valuationMethod).toBe('recorded');
   });
 
   it('shows the latest quoted daily profit on weekends and labels the quote date', () => {
@@ -289,9 +293,9 @@ describe('calculatePortfolioSummary', () => {
       new Date('2026-06-09T10:30:00+08:00'),
     );
 
-    expect(summary.totalMarketValue).toBeCloseTo(1020, 2);
-    expect(summary.totalProfit).toBeCloseTo(120, 2);
-    expect(summary.estimatedDailyProfit).toBeCloseTo(20, 2);
+    expect(summary.totalMarketValue).toBeCloseTo(1000, 2);
+    expect(summary.totalProfit).toBeCloseTo(100, 2);
+    expect(summary.estimatedDailyProfit).toBeCloseTo(19.6078, 4);
   });
 
   it('uses the latest intraday estimate for Nasdaq QDII daily profit when available', () => {
@@ -300,6 +304,7 @@ describe('calculatePortfolioSummary', () => {
         id: 'h-nasdaq',
         fundCode: '161130',
         fundName: '易方达纳斯达克100ETF联接(QDII-LOF)A',
+        shares: 228.044,
         recordedMarketValue: 1000,
         costAmount: 1100,
         createdAt: '2026-06-08T10:00:00.000Z',
@@ -339,6 +344,7 @@ describe('calculatePortfolioSummary', () => {
         id: 'h-alipay',
         fundCode: '040046',
         fundName: '华安纳斯达克100ETF联接(QDII)A',
+        shares: 120.825,
         recordedMarketValue: 1000,
         recordedDailyProfit: -12.34,
         costAmount: 1100,

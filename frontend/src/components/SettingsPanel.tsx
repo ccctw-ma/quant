@@ -186,11 +186,15 @@ export function buildConfirmedImport(recognized: RecognizedHolding[], preferredP
     .map((item, index) => {
       const marketValue = Number((item.marketValue as number).toFixed(2));
       const profit = typeof item.profit === 'number' ? Number(item.profit.toFixed(2)) : 0;
+      const shares = typeof item.shares === 'number' && Number.isFinite(item.shares) && item.shares > 0
+        ? Number(item.shares.toFixed(4))
+        : undefined;
       const hasRealCode = item.fundCode && /^\d{6}$/.test(item.fundCode);
       return {
         id: hasRealCode ? `recognized-${item.fundCode}-${index + 1}` : `alipay-shot-${index + 1}`,
         fundCode: hasRealCode ? item.fundCode : `ALIPAY${String(index + 1).padStart(3, '0')}`,
         fundName: item.fundName.trim(),
+        ...(shares ? { shares } : {}),
         recordedMarketValue: marketValue,
         costAmount: Number((marketValue - profit).toFixed(2)),
         accountName: item.accountName?.trim() || '默认账本',

@@ -66,19 +66,6 @@ function hasDailyChange(quote: FundQuote | undefined) {
   );
 }
 
-function baselineNetValue(history: FundHistoryPoint[] | undefined, date?: string) {
-  if (!history?.length || !date) return undefined;
-  const target = dateKey(date);
-  if (!target) return undefined;
-  const sorted = [...history].sort((a, b) => a.date.localeCompare(b.date));
-  let candidate: FundHistoryPoint | undefined;
-  for (const point of sorted) {
-    if (point.date <= target) candidate = point;
-    else break;
-  }
-  return (candidate ?? sorted.find((point) => point.date >= target))?.netValue;
-}
-
 function latestNetValue(history: FundHistoryPoint[] | undefined, quote?: FundQuote) {
   return quote?.netValue ?? history?.at(-1)?.netValue;
 }
@@ -96,30 +83,6 @@ function hasFreshRecordedDailyProfit(holding: Holding, asOf: Date) {
   );
 }
 
-function importedSnapshotDate(holding: Holding) {
-  const direct = holding.createdAt.match(/\d{4}-\d{2}-\d{2}/)?.[0];
-  return direct ?? dateKey(holding.createdAt);
-}
-
-function previousNetValueFromDailyChange(quote?: FundQuote) {
-  if (!quote?.netValue || quote.dailyChangePercent === undefined) return undefined;
-  const ratio = 1 + quote.dailyChangePercent / 100;
-  if (!Number.isFinite(ratio) || ratio <= 0) return undefined;
-  return quote.netValue / ratio;
-}
-
-function estimatedShares(holding: Holding, quote?: FundQuote, history?: FundHistoryPoint[]) {
-  if (holding.shares) return holding.shares;
-  if (!holding.recordedMarketValue) return undefined;
-  const previousNetValue = dailyProfitDateKey(quote) === importedSnapshotDate(holding)
-    ? previousNetValueFromDailyChange(quote)
-    : undefined;
-  if (previousNetValue && previousNetValue > 0) return holding.recordedMarketValue / previousNetValue;
-  const baseline = baselineNetValue(history, holding.purchaseDate ?? holding.createdAt) ?? latestNetValue(history, quote);
-  if (!baseline || baseline <= 0) return undefined;
-  return holding.recordedMarketValue / baseline;
-}
-
 function dailyProfit(holding: Holding, quote?: FundQuote, history?: FundHistoryPoint[], marketValue?: number, dailyProfitAvailable = false) {
   if (dailyProfitAvailable && quote?.dailyChangePercent !== undefined) {
     const value = marketValue ?? holdingMarketValue(holding, quote, history);
@@ -130,15 +93,18 @@ function dailyProfit(holding: Holding, quote?: FundQuote, history?: FundHistoryP
 }
 
 function holdingMarketValue(holding: Holding, quote?: FundQuote, history?: FundHistoryPoint[]) {
-  const shares = estimatedShares(holding, quote, history);
   const currentNetValue = latestNetValue(history, quote);
-  if (shares && currentNetValue) return shares * currentNetValue;
+  if (holding.shares && currentNetValue) return holding.shares * currentNetValue;
   return holding.recordedMarketValue ?? 0;
 }
 
 function hasValuation(holding: Holding, quote?: FundQuote, history?: FundHistoryPoint[]) {
   if (holding.shares) return Boolean(latestNetValue(history, quote));
   return Boolean(holding.recordedMarketValue);
+}
+
+function valuationMethod(holding: Holding, quote?: FundQuote, history?: FundHistoryPoint[]): PortfolioSummary['items'][number]['valuationMethod'] {
+  return holding.shares && latestNetValue(history, quote) ? 'shares' : 'recorded';
 }
 
 function canonicalFundName(holding: Holding, quote?: FundQuote) {
@@ -291,6 +257,7 @@ export function calculatePortfolioSummary(
       dailyProfitIsCurrent,
       holdingDays: holdingDays(holding.purchaseDate),
       quoteStatus: hasValuation(holding, quote, history) ? ('ok' as const) : ('missing' as const),
+      valuationMethod: valuationMethod(holding, quote, history),
     };
   });
 

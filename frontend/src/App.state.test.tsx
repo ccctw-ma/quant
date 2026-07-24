@@ -90,9 +90,9 @@ const portfolioPropsLog = vi.hoisted(() => ({
     watchlist: unknown[];
     onRefreshQuotes: () => void | Promise<void>;
     onRemoveHolding: (id: string) => void;
-    onUpdateHolding: (id: string, patch: { recordedMarketValue: number; costAmount: number }) => void;
+    onUpdateHolding: (id: string, patch: { shares?: number; recordedMarketValue: number; costAmount: number }) => void;
     onEditIdentity?: (id: string, patch: { fundCode: string; fundName: string }) => void;
-    onAddManualHolding?: (fund: FundQuote, patch: { recordedMarketValue: number; costAmount: number }) => void;
+    onAddManualHolding?: (fund: FundQuote, patch: { shares?: number; recordedMarketValue: number; costAmount: number }) => void;
   },
 }));
 
@@ -106,10 +106,10 @@ vi.mock('./components/PortfolioPanel', () => ({
         {props.summary.items.map((item) => <span key={item.id}>{item.fundName}</span>)}
         <button type="button" onClick={() => void props.onRefreshQuotes()}>mock-refresh</button>
         <button type="button" onClick={() => props.onRemoveHolding(props.summary.items[0]?.id ?? 'missing')}>mock-remove</button>
-        <button type="button" onClick={() => props.onUpdateHolding(props.summary.items[0]?.id ?? 'missing', { recordedMarketValue: 1234, costAmount: 1000 })}>mock-update</button>
+        <button type="button" onClick={() => props.onUpdateHolding(props.summary.items[0]?.id ?? 'missing', { shares: 822.6667, recordedMarketValue: 1234, costAmount: 1000 })}>mock-update</button>
         <button type="button" onClick={() => props.onEditIdentity?.(props.summary.items[0]?.id ?? 'missing', { fundCode: '110022', fundName: '易方达消费行业股票' })}>mock-edit-identity</button>
         <button type="button" onClick={() => props.onEditIdentity?.(props.summary.items[0]?.id ?? 'missing', { fundCode: '', fundName: '自动补全基金' })}>mock-auto-identity</button>
-        <button type="button" onClick={() => props.onAddManualHolding?.({ code: '000001', name: '手动新增基金', netValue: 1.5, quoteDate: '2026-06-10', source: 'manual-test' }, { recordedMarketValue: 1500, costAmount: 1200 })}>mock-manual-add</button>
+        <button type="button" onClick={() => props.onAddManualHolding?.({ code: '000001', name: '手动新增基金', netValue: 1.5, quoteDate: '2026-06-10', source: 'manual-test' }, { shares: 1000, recordedMarketValue: 1500, costAmount: 1200 })}>mock-manual-add</button>
       </section>
     );
   },

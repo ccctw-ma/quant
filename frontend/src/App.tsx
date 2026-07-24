@@ -69,6 +69,7 @@ export function preserveLocalHoldingRestoreMetadata(remoteHoldings: Holding[], l
       targetWeight: remote.targetWeight ?? local.targetWeight,
       alertPercent: remote.alertPercent ?? local.alertPercent,
       purchaseDate: remote.purchaseDate ?? local.purchaseDate,
+      shares: remote.shares ?? local.shares,
       recordedMarketValue: remote.recordedMarketValue ?? local.recordedMarketValue,
       createdAt,
     };
@@ -169,11 +170,6 @@ export default function App({ initialData }: { initialData?: AppInitialData }) {
   }, []);
 
   const holdingCodes = useMemo(() => Array.from(new Set(holdings.map((holding) => holding.fundCode))).filter((code) => /^\d{6}$/.test(code)), [holdings]);
-  const amountOnlyHoldingCodes = useMemo(
-    () => new Set(holdings.filter((holding) => /^\d{6}$/.test(holding.fundCode) && !holding.shares && holding.recordedMarketValue).map((holding) => holding.fundCode)),
-    [holdings],
-  );
-
   const refreshHoldingQuotes = useCallback(async () => {
     if (!storageReady || holdingCodes.length === 0) return;
     setQuotesRefreshing(true);
@@ -193,11 +189,13 @@ export default function App({ initialData }: { initialData?: AppInitialData }) {
             return changed ? next : current;
           });
         }
-        if (!amountOnlyHoldingCodes.has(code)) return;
         const cachedHistory = api.getCachedFundHistory(code, 'all') ?? api.getCachedFundHistory(code, '1m');
         if (cachedHistory?.length) setHoldingHistories((current) => (current[code]?.length ? current : { ...current, [code]: cachedHistory }));
-        const points = await api.getFundHistory(code, 'all');
-        if (points.length > 0) setHoldingHistories((current) => ({ ...current, [code]: points }));
+        api.getFundHistory(code, 'all')
+          .then((points) => {
+            if (points.length > 0) setHoldingHistories((current) => ({ ...current, [code]: points }));
+          })
+          .catch(() => undefined);
       }));
       setQuotesUpdatedAt(nowIso());
     } catch {
@@ -205,7 +203,7 @@ export default function App({ initialData }: { initialData?: AppInitialData }) {
     } finally {
       setQuotesRefreshing(false);
     }
-  }, [amountOnlyHoldingCodes, holdingCodes, storageReady]);
+  }, [holdingCodes, storageReady]);
 
   useEffect(() => {
     if (!storageReady) return;
@@ -315,9 +313,8 @@ export default function App({ initialData }: { initialData?: AppInitialData }) {
     ]);
   }
 
-  function addManualHolding(fund: FundQuote, patch: { recordedMarketValue: number; costAmount: number }) {
+  function addManualHolding(fund: FundQuote, patch: { shares?: number; recordedMarketValue: number; costAmount: number }) {
     const createdAt = nowIso();
-    const shares = fund.netValue > 0 ? Number((patch.recordedMarketValue / fund.netValue).toFixed(4)) : undefined;
     setQuotes((current) => ({ ...current, [fund.code]: fund }));
     setHoldings((current) => [
       ...current,
@@ -326,7 +323,7 @@ export default function App({ initialData }: { initialData?: AppInitialData }) {
         fundCode: fund.code,
         fundName: fund.name,
         codeSource: 'manual',
-        shares,
+        shares: patch.shares,
         costAmount: patch.costAmount,
         recordedMarketValue: patch.recordedMarketValue,
         accountName: '默认账本',
@@ -339,12 +336,13 @@ export default function App({ initialData }: { initialData?: AppInitialData }) {
     ]);
   }
 
-  function updateHolding(id: string, patch: { recordedMarketValue: number; costAmount: number }) {
+  function updateHolding(id: string, patch: { shares?: number; recordedMarketValue: number; costAmount: number }) {
     setHoldings((current) =>
       current.map((holding) =>
         holding.id === id
           ? {
               ...holding,
+              shares: patch.shares,
               recordedMarketValue: patch.recordedMarketValue,
               costAmount: patch.costAmount,
               updatedAt: nowIso(),

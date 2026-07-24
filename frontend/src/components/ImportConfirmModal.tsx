@@ -16,6 +16,7 @@ export type ImportConfirmModalProps = {
 type EditableRow = {
   fundName: string;
   fundCode: string;
+  shares: string;
   marketValue: string;
   profit: string;
 };
@@ -24,6 +25,7 @@ function toRow(holding: RecognizedHolding): EditableRow {
   return {
     fundName: holding.fundName ?? '',
     fundCode: holding.fundCode ?? '',
+    shares: holding.shares !== undefined ? String(holding.shares) : '',
     marketValue: holding.marketValue !== undefined ? String(holding.marketValue) : '',
     profit: holding.profit !== undefined ? String(holding.profit) : '',
   };
@@ -68,15 +70,23 @@ export function ImportConfirmModal({ open, model, holdings, resolveFundCode, onC
     .map((row) => {
       const fundName = row.fundName.trim();
       const codeRaw = row.fundCode.trim();
+      const shares = parseNumber(row.shares);
       const marketValue = parseNumber(row.marketValue);
       const profit = parseNumber(row.profit);
       const holding: RecognizedHolding = { fundName };
       if (/^\d{6}$/.test(codeRaw)) holding.fundCode = codeRaw;
+      if (shares !== undefined) holding.shares = shares;
       if (marketValue !== undefined) holding.marketValue = marketValue;
       if (profit !== undefined) holding.profit = profit;
       return holding;
     })
-    .filter((holding) => holding.fundName.length >= 2 && holding.marketValue !== undefined && holding.marketValue > 0);
+    .filter((holding) => (
+      holding.fundName.length >= 2
+      && (
+        (holding.shares !== undefined && holding.shares > 0)
+        || (holding.marketValue !== undefined && holding.marketValue > 0)
+      )
+    ));
 
   return (
     <div className="import-confirm-overlay" role="dialog" aria-modal="true" aria-label="确认导入识别到的持仓">
@@ -95,6 +105,7 @@ export function ImportConfirmModal({ open, model, holdings, resolveFundCode, onC
           <div className="import-confirm-row import-confirm-row-head" role="row">
             <span>基金名称</span>
             <span>代码</span>
+            <span>持有份额</span>
             <span>持有金额</span>
             <span>持有收益</span>
             <span>确认代码</span>
@@ -113,6 +124,13 @@ export function ImportConfirmModal({ open, model, holdings, resolveFundCode, onC
                 value={row.fundCode}
                 placeholder="选填"
                 onChange={(event) => updateRow(index, { fundCode: event.target.value })}
+              />
+              <input
+                aria-label={`第 ${index + 1} 行持有份额`}
+                inputMode="decimal"
+                value={row.shares}
+                placeholder="选填"
+                onChange={(event) => updateRow(index, { shares: event.target.value })}
               />
               <input
                 aria-label={`第 ${index + 1} 行持有金额`}

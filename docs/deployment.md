@@ -113,7 +113,7 @@ npm run actions:view -- <run-id>
 
 ## 注意事项
 
-- `app/api/portfolio/default/route.ts` 会优先读取 OpenNext Cloudflare runtime context 中的 `GG_FUND_DB`，并保留对 dev/test 全局 binding 的兼容；部署前需确保 `wrangler.jsonc` 与实际 Worker binding 保持一致。组合全量同步会保留客户端持仓 `createdAt` / `updatedAt`，金额型持仓的收益计算依赖原始导入时间反推估算份额，不能在服务端写入时重置为同步时间。
+- `app/api/portfolio/default/route.ts` 会优先读取 OpenNext Cloudflare runtime context 中的 `GG_FUND_DB`，并保留对 dev/test 全局 binding 的兼容；部署前需确保 `wrangler.jsonc` 与实际 Worker binding 保持一致。组合全量同步会保留客户端持仓 `createdAt` / `updatedAt` 和 `shares`；累计盈亏的实时口径只能使用真实持有份额乘以最新净值/单价，不能再用截图持有金额和历史净值反推估算份额。
 - Resend 登录依赖 `RESEND_API_KEY` 与 `AUTH_EMAIL_FROM`；缺失时本地开发会返回 `devCode`，生产环境应配置 Cloudflare Secret。
 - 基金智能分析依赖 `DEEPSEEK_API_KEY`；Next Route Handlers 会优先从 OpenNext Cloudflare runtime context 读取该 secret。缺失时 `/api/ai/analyze-fund` 与 `/api/ai/analyze-fund/stream` 都会保留行情、历史走势和公开网页抓取步骤，但最终明确回退到本地确定性指标报告；`/api/health` 的 `ai` 字段会返回 `local-fallback` 而不是伪装成 `ready`。
 - 截图导入的云端 OCR 优先读取 `OCR_SPACE_API_KEY` 调用 OCR.space；未配置时使用公共 demo key，适合低频试用但频控更严格。生产环境建议配置 Cloudflare Secret：`bunx wrangler secret put OCR_SPACE_API_KEY`。

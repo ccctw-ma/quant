@@ -1121,7 +1121,7 @@ describe('dashboard components', () => {
 
   it('edits a holding code and name through the inline editor', () => {
     const edits: Array<{ id: string; patch: { fundCode: string; fundName: string } }> = [];
-    const updates: Array<{ id: string; patch: { recordedMarketValue: number; costAmount: number } }> = [];
+    const updates: Array<{ id: string; patch: { shares?: number; recordedMarketValue: number; costAmount: number } }> = [];
     const removals: string[] = [];
     const populatedSummary = calculatePortfolioSummary(
       [{
@@ -1153,14 +1153,17 @@ describe('dashboard components', () => {
     act(() => editButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
 
     const codeInput = portfolio.container.querySelector<HTMLInputElement>('input[aria-label="某只截图基金 基金代码"]');
+    const sharesInput = portfolio.container.querySelector<HTMLInputElement>('input[aria-label="某只截图基金 持有份额"]');
     const valueInput = portfolio.container.querySelector<HTMLInputElement>('input[aria-label="某只截图基金 持有金额"]');
     const costInput = portfolio.container.querySelector<HTMLInputElement>('input[aria-label="某只截图基金 成本金额"]');
     expect(codeInput).not.toBeNull();
     const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
     act(() => {
-      if (!codeInput || !valueInput || !costInput || !nativeSetter) return;
+      if (!codeInput || !sharesInput || !valueInput || !costInput || !nativeSetter) return;
       nativeSetter.call(codeInput, '110022');
       codeInput.dispatchEvent(new Event('input', { bubbles: true }));
+      nativeSetter.call(sharesInput, '1000.12345');
+      sharesInput.dispatchEvent(new Event('input', { bubbles: true }));
       nativeSetter.call(valueInput, '1300.456');
       valueInput.dispatchEvent(new Event('input', { bubbles: true }));
       nativeSetter.call(costInput, '999.994');
@@ -1172,7 +1175,7 @@ describe('dashboard components', () => {
 
     expect(edits).toHaveLength(1);
     expect(edits[0]?.patch.fundCode).toBe('110022');
-    expect(updates).toEqual([{ id: 'holding-2', patch: { recordedMarketValue: 1300.46, costAmount: 999.99 } }]);
+    expect(updates).toEqual([{ id: 'holding-2', patch: { shares: 1000.1235, recordedMarketValue: 1300.46, costAmount: 999.99 } }]);
 
     act(() => editButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     const invalidValueInput = portfolio.container.querySelector<HTMLInputElement>('input[aria-label="某只截图基金 持有金额"]');
@@ -1196,7 +1199,7 @@ describe('dashboard components', () => {
   it('manually looks up a holding and confirms it into portfolio', async () => {
     const getFundMock = mockApi.getFund as unknown as { mockResolvedValueOnce(value: FundQuote): void };
     getFundMock.mockResolvedValueOnce(fund);
-    const manualAdds: Array<{ fund: FundQuote; patch: { recordedMarketValue: number; costAmount: number } }> = [];
+    const manualAdds: Array<{ fund: FundQuote; patch: { shares?: number; recordedMarketValue: number; costAmount: number } }> = [];
     const portfolio = render(
       <PortfolioPanel
         summary={calculatePortfolioSummary([{
@@ -1221,6 +1224,7 @@ describe('dashboard components', () => {
     const addButton = Array.from(portfolio.container.querySelectorAll('button')).find((button) => button.textContent?.includes('增加'));
     act(() => addButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     const queryInput = portfolio.container.querySelector<HTMLInputElement>('input[aria-label="手动新增持仓代码或名称"]');
+    const sharesInput = portfolio.container.querySelector<HTMLInputElement>('input[aria-label="手动新增持仓持有份额"]');
     const valueInput = portfolio.container.querySelector<HTMLInputElement>('input[aria-label="手动新增持仓持有金额"]');
     const costInput = portfolio.container.querySelector<HTMLInputElement>('input[aria-label="手动新增持仓成本金额"]');
     expect(queryInput).not.toBeNull();
@@ -1229,9 +1233,11 @@ describe('dashboard components', () => {
     expect(Boolean(manualPanel && firstHolding && (manualPanel.compareDocumentPosition(firstHolding) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
 
     act(() => {
-      if (!queryInput || !valueInput || !costInput || !nativeSetter) return;
+      if (!queryInput || !sharesInput || !valueInput || !costInput || !nativeSetter) return;
       nativeSetter.call(queryInput, '000001');
       queryInput.dispatchEvent(new Event('input', { bubbles: true }));
+      nativeSetter.call(sharesInput, '1000');
+      sharesInput.dispatchEvent(new Event('input', { bubbles: true }));
       nativeSetter.call(valueInput, '1234.567');
       valueInput.dispatchEvent(new Event('input', { bubbles: true }));
       nativeSetter.call(costInput, '1000.111');
@@ -1248,12 +1254,12 @@ describe('dashboard components', () => {
 
     const confirmButton = Array.from(portfolio.container.querySelectorAll('button')).find((button) => button.textContent?.includes('更新持仓'));
     act(() => confirmButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    expect(manualAdds).toEqual([{ fund, patch: { recordedMarketValue: 1234.57, costAmount: 1000.11 } }]);
+    expect(manualAdds).toEqual([{ fund, patch: { shares: 1000, recordedMarketValue: 1234.57, costAmount: 1000.11 } }]);
     expect(portfolio.container.querySelector('input[aria-label="手动新增持仓代码或名称"]')).toBeNull();
   });
 
   it('manually searches holding by name and reports invalid inputs', async () => {
-    const manualAdds: Array<{ fund: FundQuote; patch: { recordedMarketValue: number; costAmount: number } }> = [];
+    const manualAdds: Array<{ fund: FundQuote; patch: { shares?: number; recordedMarketValue: number; costAmount: number } }> = [];
     const portfolio = render(
       <PortfolioPanel
         summary={emptySummary}
@@ -1293,7 +1299,7 @@ describe('dashboard components', () => {
 
     const confirmButton = Array.from(portfolio.container.querySelectorAll('button')).find((button) => button.textContent?.includes('更新持仓'));
     act(() => confirmButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    expect(portfolio.container.textContent).toContain('请填写有效的持有金额和成本金额');
+    expect(portfolio.container.textContent).toContain('请填写有效的持有份额或持有金额，并填写成本金额');
     expect(manualAdds).toHaveLength(0);
   });
 
@@ -1528,7 +1534,7 @@ describe('dashboard components', () => {
         recognizeImage={async (_imageDataUrl) => ({
           model: 'deepseek-v4-flash',
           holdings: [
-            { fundName: '招商中证白酒指数', marketValue: 5000, profit: 420 },
+            { fundName: '招商中证白酒指数', shares: 3200.1234, marketValue: 5000, profit: 420 },
             { fundName: '华夏中证电网设备主题ETF联接C', fundCode: '012000', marketValue: 30289.47, profit: 2289.47, dailyProfit: -2.14 },
           ],
         })}
@@ -1564,9 +1570,9 @@ describe('dashboard components', () => {
     const confirmButton = Array.from(settings.container.querySelectorAll('button')).find((button) => button.textContent?.includes('确认导入'));
     act(() => confirmButton?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
 
-    const parsed = JSON.parse(imported) as { holdings: Array<{ fundCode: string; fundName: string; recordedMarketValue: number; recordedDailyProfit?: number; costAmount: number; platform: string }> };
+    const parsed = JSON.parse(imported) as { holdings: Array<{ fundCode: string; fundName: string; shares?: number; recordedMarketValue: number; recordedDailyProfit?: number; costAmount: number; platform: string }> };
     expect(parsed.holdings).toHaveLength(2);
-    expect(parsed.holdings[0]).toMatchObject({ fundCode: '161725', fundName: '招商中证白酒指数C', recordedMarketValue: 5000, platform: 'alipay' });
+    expect(parsed.holdings[0]).toMatchObject({ fundCode: '161725', fundName: '招商中证白酒指数C', shares: 3200.1234, recordedMarketValue: 5000, platform: 'alipay' });
     expect(parsed.holdings[0].costAmount).toBeCloseTo(5000 - 420, 2);
     expect(parsed.holdings[1]).toMatchObject({ fundCode: '012000' });
     expect(parsed.holdings[1].recordedDailyProfit).toBeUndefined();
@@ -1745,9 +1751,12 @@ describe('dashboard components', () => {
     roots.push(modal.root);
 
     const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    const sharesInput = modal.container.querySelector<HTMLInputElement>('input[aria-label="第 1 行持有份额"]');
     const amountInput = modal.container.querySelector<HTMLInputElement>('input[aria-label="第 1 行持有金额"]');
     const profitInput = modal.container.querySelector<HTMLInputElement>('input[aria-label="第 1 行持有收益"]');
     act(() => {
+      nativeSetter?.call(sharesInput, '888.12345');
+      sharesInput?.dispatchEvent(new Event('input', { bubbles: true }));
       nativeSetter?.call(amountInput, '1,234.50');
       amountInput?.dispatchEvent(new Event('input', { bubbles: true }));
       nativeSetter?.call(profitInput, '-10.5');
@@ -1773,6 +1782,7 @@ describe('dashboard components', () => {
       {
         fundName: '南方纳斯达克100指数发起(QDII)A',
         fundCode: '016452',
+        shares: 888.12345,
         marketValue: 1234.5,
         profit: -10.5,
       },

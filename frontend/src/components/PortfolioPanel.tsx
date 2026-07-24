@@ -187,9 +187,9 @@ export function PortfolioPanel({
   quotesUpdatedAt?: string;
   onRefreshQuotes?: () => void | Promise<void>;
   onRemoveHolding: (id: string) => void;
-  onUpdateHolding: (id: string, patch: { recordedMarketValue: number; costAmount: number }) => void;
+  onUpdateHolding: (id: string, patch: { shares?: number; recordedMarketValue: number; costAmount: number }) => void;
   onEditIdentity?: (id: string, patch: { fundCode: string; fundName: string }) => void;
-  onAddManualHolding?: (fund: FundQuote, patch: { recordedMarketValue: number; costAmount: number }) => void;
+  onAddManualHolding?: (fund: FundQuote, patch: { shares?: number; recordedMarketValue: number; costAmount: number }) => void;
 }) {
   const positive = summary.totalProfit >= 0;
   const [holdingSort, setHoldingSort] = useState<SortState<SortKey>>({ key: 'marketValue', direction: 'desc' });
@@ -199,6 +199,7 @@ export function PortfolioPanel({
   const [editingId, setEditingId] = useState<string>();
   const [editValue, setEditValue] = useState('');
   const [editCost, setEditCost] = useState('');
+  const [editShares, setEditShares] = useState('');
   const [editCode, setEditCode] = useState('');
   const [editName, setEditName] = useState('');
   const [expandedId, setExpandedId] = useState<string>();
@@ -225,6 +226,7 @@ export function PortfolioPanel({
   const [followUpLoadingCode, setFollowUpLoadingCode] = useState<string>();
   const [followUpErrorMap, setFollowUpErrorMap] = useState<Record<string, string>>({});
   const [manualQuery, setManualQuery] = useState('');
+  const [manualShares, setManualShares] = useState('');
   const [manualMarketValue, setManualMarketValue] = useState('');
   const [manualCost, setManualCost] = useState('');
   const [manualFund, setManualFund] = useState<FundQuote>();
@@ -448,6 +450,7 @@ export function PortfolioPanel({
     setEditingId(item.id);
     setEditValue(item.marketValue.toFixed(2));
     setEditCost(item.costAmount.toFixed(2));
+    setEditShares(item.shares ? String(item.shares) : '');
     setEditCode(/^\d{6}$/.test(item.fundCode) ? item.fundCode : '');
     setEditName(item.fundName);
   }
@@ -456,15 +459,27 @@ export function PortfolioPanel({
     setEditingId(undefined);
     setEditValue('');
     setEditCost('');
+    setEditShares('');
     setEditCode('');
     setEditName('');
   }
 
   function commitEdit(id: string) {
+    const shares = editShares.trim() ? Number(editShares) : undefined;
     const recordedMarketValue = Number(editValue);
     const costAmount = Number(editCost);
-    if (!Number.isFinite(recordedMarketValue) || recordedMarketValue <= 0 || !Number.isFinite(costAmount) || costAmount < 0) return;
-    onUpdateHolding(id, { recordedMarketValue: Number(recordedMarketValue.toFixed(2)), costAmount: Number(costAmount.toFixed(2)) });
+    if (
+      (shares !== undefined && (!Number.isFinite(shares) || shares <= 0))
+      || !Number.isFinite(recordedMarketValue)
+      || recordedMarketValue <= 0
+      || !Number.isFinite(costAmount)
+      || costAmount < 0
+    ) return;
+    onUpdateHolding(id, {
+      shares: shares !== undefined ? Number(shares.toFixed(4)) : undefined,
+      recordedMarketValue: Number(recordedMarketValue.toFixed(2)),
+      costAmount: Number(costAmount.toFixed(2)),
+    });
     const base = summary.items.find((item) => item.id === id);
     const codeChanged = editCode.trim() !== (base && /^\d{6}$/.test(base.fundCode) ? base.fundCode : '');
     const nameChanged = editName.trim() !== (base?.fundName ?? '');
@@ -505,17 +520,31 @@ export function PortfolioPanel({
       setManualError('请先拉取基金信息');
       return;
     }
+    const shares = manualShares.trim() ? Number(manualShares) : undefined;
     const recordedMarketValue = Number(manualMarketValue);
     const costAmount = Number(manualCost || manualMarketValue);
-    if (!Number.isFinite(recordedMarketValue) || recordedMarketValue <= 0 || !Number.isFinite(costAmount) || costAmount < 0) {
-      setManualError('请填写有效的持有金额和成本金额');
+    const nextMarketValue = Number.isFinite(recordedMarketValue) && recordedMarketValue > 0
+      ? recordedMarketValue
+      : shares && manualFund.netValue > 0
+        ? shares * manualFund.netValue
+        : Number.NaN;
+    if (
+      (shares !== undefined && (!Number.isFinite(shares) || shares <= 0))
+      || !Number.isFinite(nextMarketValue)
+      || nextMarketValue <= 0
+      || !Number.isFinite(costAmount)
+      || costAmount < 0
+    ) {
+      setManualError('请填写有效的持有份额或持有金额，并填写成本金额');
       return;
     }
     onAddManualHolding?.(manualFund, {
-      recordedMarketValue: Number(recordedMarketValue.toFixed(2)),
+      shares: shares !== undefined ? Number(shares.toFixed(4)) : undefined,
+      recordedMarketValue: Number(nextMarketValue.toFixed(2)),
       costAmount: Number(costAmount.toFixed(2)),
     });
     setManualQuery('');
+    setManualShares('');
     setManualMarketValue('');
     setManualCost('');
     setManualFund(undefined);
@@ -558,6 +587,19 @@ export function PortfolioPanel({
           />
         </label>
         <label>
+          <span>持有份额</span>
+          <input
+            type="number"
+            inputMode="decimal"
+            min="0"
+            step="0.0001"
+            value={manualShares}
+            onChange={(event) => setManualShares(event.target.value)}
+            placeholder="推荐填写，用于份额×净值"
+            aria-label="手动新增持仓持有份额"
+          />
+        </label>
+        <label>
           <span>持有金额</span>
           <input
             type="number"
@@ -566,7 +608,7 @@ export function PortfolioPanel({
             step="0.01"
             value={manualMarketValue}
             onChange={(event) => setManualMarketValue(event.target.value)}
-            placeholder="当前持有市值"
+            placeholder="不填则按份额×最新净值"
             aria-label="手动新增持仓持有金额"
           />
         </label>
@@ -851,6 +893,7 @@ export function PortfolioPanel({
                   <strong className="yb-holding-name">{item.fundName}</strong>
                   <small className="yb-holding-meta">
                     {hasCode ? item.fundCode : '自填持仓'}{item.shares ? ` · 份额 ${item.shares}` : ''}
+                    {item.valuationMethod === 'recorded' && <em className="yb-code-tag yb-code-tag-pending" title="未填写真实份额，累计盈亏按记录市值计算">记录市值</em>}
                     {hasCode && item.codeSource === 'auto' && <em className="yb-code-tag yb-code-tag-auto" title="按名称自动补全的代码">自动补全</em>}
                     {!hasCode && <em className="yb-code-tag yb-code-tag-pending" title="未匹配到 6 位代码，编辑可手动补全">待完善</em>}
                   </small>
@@ -864,6 +907,10 @@ export function PortfolioPanel({
                     <label>
                       <span>基金代码</span>
                       <input type="text" inputMode="numeric" value={editCode} onChange={(event) => setEditCode(event.target.value)} placeholder="6 位代码，自动拉详情" aria-label={`${item.fundName} 基金代码`} />
+                    </label>
+                    <label>
+                      <span>持有份额</span>
+                      <input type="number" inputMode="decimal" min="0" step="0.0001" value={editShares} onChange={(event) => setEditShares(event.target.value)} placeholder="真实份额" aria-label={`${item.fundName} 持有份额`} />
                     </label>
                     <label>
                       <span>持有金额</span>
@@ -929,6 +976,8 @@ export function PortfolioPanel({
                 <div className="yb-holding-detail" data-testid="holding-detail">
                   <div><span>基金代码</span><strong>{hasCode ? `${item.fundCode}${item.codeSource === 'auto' ? '（自动补全）' : item.codeSource === 'manual' ? '（手动确认）' : ''}` : '待补全'}</strong></div>
                   <div><span>最新净值</span><strong>{item.quote?.netValue ? item.quote.netValue.toFixed(4) : '自填估值'}</strong></div>
+                  <div><span>估值口径</span><strong>{item.valuationMethod === 'shares' ? '持有份额 × 最新净值' : '记录市值（补份额后可实时重算）'}</strong></div>
+                  <div><span>持有份额</span><strong>{item.shares ? numberFormat.format(item.shares) : '未填写'}</strong></div>
                   <div><span>{item.dailyProfitDate ? `${item.dailyProfitDate} 涨跌` : '日涨跌'}</span><strong className={item.dailyProfitAvailable && (item.quote?.dailyChangePercent ?? 0) < 0 ? 'yb-holding-profit-down' : item.dailyProfitAvailable ? 'yb-holding-profit-up' : 'yb-tone-muted'}>{item.dailyProfitAvailable && item.quote?.dailyChangePercent !== undefined ? `${item.quote.dailyChangePercent >= 0 ? '+' : ''}${item.quote.dailyChangePercent.toFixed(2)}%` : '--'}</strong></div>
                   <div><span>持有市值</span><strong>{money.format(item.marketValue)}</strong></div>
                   <div><span>持仓成本</span><strong>{money.format(item.costAmount)}</strong></div>

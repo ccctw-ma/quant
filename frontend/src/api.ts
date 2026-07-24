@@ -188,6 +188,7 @@ export type OAuthUrlResponse = {
 export type RecognizedHolding = {
   fundName: string;
   fundCode?: string;
+  shares?: number;
   marketValue?: number;
   profit?: number;
   dailyProfit?: number;
